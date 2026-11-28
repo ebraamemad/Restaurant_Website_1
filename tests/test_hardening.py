@@ -30,6 +30,7 @@ def _prod_settings(**overrides) -> dict:
         "app_secret_key": "a-real-secret-value-that-is-long-enough",
         "database_url": "postgresql+psycopg://u:p@localhost:5432/db",
         "admin_password": "a-strong-admin-password",
+        "trusted_hosts": "orders.example.com,www.orders.example.com",
         "cookie_secure": True,
     }
     base.update(overrides)
@@ -71,6 +72,10 @@ class TestProductionFailFast:
         )
         assert settings.cookie_secure is False
 
+    def test_wildcard_trusted_hosts_are_rejected_in_production(self) -> None:
+        with pytest.raises(ValidationError, match="TRUSTED_HOSTS"):
+            Settings(**_prod_settings(trusted_hosts="*"))
+
     @pytest.mark.parametrize(
         "app_env", ["prodution", "Production", "PRODUCTION", " prod ", "staging", "banana"]
     )
@@ -111,6 +116,7 @@ class TestDevelopmentIsUnaffected:
             app_secret_key="x" * 40,
             database_url="postgresql+psycopg://u:p@localhost:5432/db",
             admin_password="a-strong-admin-password",
+            trusted_hosts="orders.example.com",
             cookie_secure=True,
         )
         assert settings.is_production is True
@@ -192,6 +198,32 @@ class TestHealthEndpoints:
     ) -> None:
         """الـliveness مقصود إنه مش بيعتمد على الداتابيز."""
         assert client.get("/health").status_code == 200
+
+    def test_ready_rejects_a_database_behind_the_application_migrations(
+        self, monkeypatch
+    ) -> None:
+        from app.main import ready
+
+        class FakeScalars:
+            def all(self):
+                return ["older-revision"]
+
+        class FakeResult:
+            def scalars(self):
+                return FakeScalars()
+
+        class FakeDatabase:
+            def execute(self, statement):
+                assert "alembic_version" in str(statement)
+                return FakeResult()
+
+        monkeypatch.setattr("app.main._migration_heads", lambda: {"current-revision"})
+        response = ready(FakeDatabase())
+
+        assert response.status_code == 503
+        assert response.body == (
+            b'{"status":"unavailable","detail":"database schema is not at the application migration head"}'
+        )
 
 
 # ---------------------------------------------------------------------------

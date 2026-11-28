@@ -12,7 +12,10 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.staticfiles import StaticFiles
+from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -44,8 +47,17 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title=settings.app_name, lifespan=lifespan)
+app.add_middleware(
+    TrustedHostMiddleware,
+    allowed_hosts=[*settings.trusted_host_list, "127.0.0.1", "localhost"],
+)
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 app.mount("/uploads", StaticFiles(directory=UPLOADS_DIR), name="uploads")
+
+
+def _migration_heads() -> set[str]:
+    config = Config(str(BASE_DIR.parent / "alembic.ini"))
+    return set(ScriptDirectory.from_config(config).get_heads())
 
 
 @app.get("/health", include_in_schema=False)
@@ -62,16 +74,34 @@ def health() -> JSONResponse:
 def ready(db: Session = Depends(get_db)) -> JSONResponse:
     """Readiness probe — بيتأكد إن التطبيق يقدر يخدم فعليًا دلوقتي.
 
-    بيستخدم نفس الـpool، فلو الـDB مش راد بيرجّع 503 والـload balancer
-    يوجّه traffic لمكان تاني.
+    بيتأكد من اتصال PostgreSQL ومن تطبيق جميع migrations الخاصة بإصدار
+    التطبيق قبل ما يعلن جاهزيته.
     """
     started = time.perf_counter()
     try:
-        db.execute(text("SELECT 1"))
+        current_heads = set(
+            db.execute(text("SELECT version_num FROM alembic_version")).scalars().all()
+        )
     except SQLAlchemyError:
-        logger.exception("readiness_db_check_failed", extra={"event": "readiness_db_check_failed"})
+        logger.exception(
+            "readiness_schema_check_failed",
+            extra={"event": "readiness_schema_check_failed"},
+        )
         return JSONResponse(
-            {"status": "unavailable", "detail": "database unreachable"},
+            {"status": "unavailable", "detail": "database or schema unavailable"},
+            status_code=503,
+        )
+    expected_heads = _migration_heads()
+    if current_heads != expected_heads:
+        logger.error(
+            "readiness_migration_mismatch",
+            extra={"event": "readiness_migration_mismatch"},
+        )
+        return JSONResponse(
+            {
+                "status": "unavailable",
+                "detail": "database schema is not at the application migration head",
+            },
             status_code=503,
         )
     logger.info(

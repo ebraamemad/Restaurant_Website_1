@@ -44,7 +44,6 @@ import io
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from decimal import Decimal
 from typing import Iterable, List, Optional
 
 from sqlalchemy import select

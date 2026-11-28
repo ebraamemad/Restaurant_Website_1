@@ -26,14 +26,109 @@ uvicorn app.main:app --reload
 
 ## التشغيل باستخدام Docker
 
+في التطوير المحلي، انسخ `.env.example` إلى `.env` واضبط بيانات PostgreSQL والأسرار.
+لا يحتوي Docker image على `.env` ولا يشغّل migrations أو ينشئ حساب Admin تلقائيًا.
+يُحفظ PostgreSQL في volume دائم، وملفات الرفع في volume منفصل.
+
 ```bash
-docker compose up -d --build
-docker compose exec web python -m app.seed_admin
+docker compose up -d db
+docker compose build web
+docker compose run --rm --no-deps web python -m alembic upgrade head
+docker compose run --rm --no-deps web python -m app.seed_admin
+docker compose up -d web
 ```
 
-يفتح الموقع على `http://127.0.0.1:8000`. قبل التشغيل، انسخ `.env.example` إلى `.env` وغيّر الأسرار وقيم PostgreSQL. يتم تشغيل migrations تلقائياً عند بدء حاوية التطبيق، وتُحفظ الصور في volume باسم `restaurant_uploads`.
+Compose لا ينشر المنفذ على المضيف. للوصول من المتصفح محليًا، أضف ربطًا مؤقتًا
+`127.0.0.1:8000:8000` لخدمة `web` في التطوير فقط، ثم افتح
+`http://127.0.0.1:8000`. لا تضف هذا الربط في الإنتاج؛ Coolify يوجّه الطلبات إلى
+`web:8000` عبر شبكته الداخلية.
 
-في بيئة VPS، استخدم `COOKIE_SECURE=true` بعد تفعيل HTTPS عبر reverse proxy، وشغّل `docker compose up -d --build`. يتم فتح المنفذ الداخلي 8000 ويمكن ربطه بـNginx أو Caddy.
+## النشر على Hostinger VPS باستخدام Coolify
+
+هذه الخطوات تجهّز النشر ولا تستبدل النسخ الاحتياطي أو خطة التراجع. لا تنفّذ
+migration قبل أخذ نسخة احتياطية ومراجعة migration المعلّقة على قاعدة الهدف.
+
+1. أضف المستودع إلى Coolify كـ **Docker Compose**، واجعل Base Directory جذر
+   المستودع وCompose file `compose.yaml`.
+2. أضف متغيرات الإنتاج في إعدادات Coolify (لا ترفع `.env` ولا تضع الأسرار في
+   Git أو Docker image). المطلوب:
+   - `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`.
+   - `APP_SECRET_KEY`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`.
+   - `TRUSTED_HOSTS` بقائمة أسماء النطاقات المسموحة مفصولة بفواصل، مثل
+     `orders.example.com,www.orders.example.com`.
+   - `FORWARDED_ALLOW_IPS` بعنوان/نطاق proxy موثوق من إعداد Coolify الفعلي؛ لا
+     تستخدم `*` إلا إذا كان التطبيق غير مكشوف إلا عبر proxy موثوق على شبكة خاصة.
+   - `APP_NAME` اختياري؛ و`VAPID_SUBJECT`, `VAPID_PRIVATE_KEY`,
+     `VAPID_PUBLIC_KEY` اختيارية إذا أُريد تفعيل Web Push.
+   - `LOG_LEVEL`, `LOG_FORMAT`, إعدادات `ADMIN_LOGIN_*`,
+     `COOKIE_SAMESITE`, `PUSH_SEND_TIMEOUT_SECONDS` و
+     `PUSH_ALLOWED_ENDPOINT_HOSTS` اختيارية ولها defaults في Compose.
+3. أنشئ كلمات مرور PostgreSQL من أحرف URL-safe (مثل hexadecimal) لأن Compose
+   يبني `DATABASE_URL` من متغيرات `POSTGRES_*`. ولّد المفتاح السري مثلًا عبر:
+
+   ```bash
+   python -c "import secrets; print(secrets.token_hex(32))"
+   ```
+
+4. قاعدة PostgreSQL هي خدمة خاصة داخل Compose وليست منشورة على منفذ عام. حجم
+   بياناتها محفوظ في `postgres_data`، والملفات المرفوعة في `restaurant_uploads`.
+   خدمة `uploads_permissions` تهيئ ملكية volume الرفع للمستخدم غير root عند
+   بدء المجموعة ولا تحذف الملفات. لا تحذف هذه volumes عند إعادة النشر. احتفظ
+   بنسخ PostgreSQL خارج VPS أيضًا؛ الـvolume ليس نسخة احتياطية.
+5. قبل تشغيل إصدار جديد، ابنِ image الإصدار وخذ نسخة احتياطية، ثم نفّذ migration
+   كخطوة منفصلة واحدة باستخدام نفس image ومتغيرات الإصدار وقاعدة البيانات. في
+   Compose على الخادم، بعد توفر image وتشغيل خدمة `db`:
+
+   ```bash
+   docker compose run --rm --no-deps web python -m alembic current
+   docker compose run --rm --no-deps web python -m alembic upgrade head
+   docker compose run --rm --no-deps web python -m alembic current
+   ```
+
+   Alembic يستخدم PostgreSQL advisory lock لمنع تشغيل migrations متزامنة من
+   هذا المشروع. لا تشغّل الأمر يدويًا بالتوازي مع أي release/deploy آخر. بعد
+   نجاح الترحيل، شغّل/حدّث خدمة `web`. عند أول نشر فقط، أنشئ حساب الإدارة
+   وإعدادات المطعم بعد migration وقبل فتح الموقع:
+
+   ```bash
+   docker compose run --rm --no-deps web python -m app.seed_admin
+   ```
+
+   تشغيل `seed_admin` لاحقًا لا يغيّر كلمة مرور Admin موجود. التشغيل الافتراضي
+   عملية Uvicorn واحدة. اتصال قاعدة البيانات محدود إلى 5 اتصالات في pool و5
+   اتصالات overflow لكل process؛ ابدأ بنسخة تطبيق واحدة على VPS ذي 1 vCPU.
+   محددات الطلبات ومحاولات الدخول في الذاكرة، لذلك لا تتوسع أفقيًا دون تصميم
+   تخزين مشترك لها.
+6. للنسخ الاحتياطي بصيغة PostgreSQL المخصصة، أنشئ مجلدًا محميًا وانفّذ من
+   الخادم:
+
+   ```bash
+   mkdir -p backups
+   docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > "backups/restaurant-$(date -u +%Y%m%dT%H%M%SZ).dump"
+   pg_restore --list backups/restaurant-YYYYMMDDTHHMMSSZ.dump
+   ```
+
+   خزّن نسخة خارج VPS واختبر الاستعادة دوريًا على قاعدة منفصلة. للاستعادة
+   الطارئة فقط: أوقف `web` وخذ نسخة من الحالة الحالية، ثم راجع اسم قاعدة الهدف
+   قبل تنفيذ الأمر التالي؛ `--clean` يحذف الكائنات الحالية قبل الاستبدال:
+
+   ```bash
+   docker compose stop web
+   docker compose exec -T db sh -c 'pg_restore --exit-on-error --clean --if-exists --no-owner -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < backups/restaurant-YYYYMMDDTHHMMSSZ.dump
+   docker compose start web
+   ```
+7. التراجع إلى image أقدم آمن فقط إذا كان مخطط قاعدة البيانات متوافقًا معها.
+   لا تعتبر `alembic downgrade` استعادةً للبيانات: بعض migrations تحذف بيانات
+   أو جداول ولا يعيدها downgrade. عند عدم التوافق، أوقف الكتابة واستعد نسخة
+   ما قبل migration إلى قاعدة منفصلة، تحقق منها، ثم وجّه التطبيق إليها وفق
+   خطة صيانة.
+8. وجّه DNS من النطاق إلى عنوان VPS، وتأكد من سماح الجدار الناري بمنفذي 80 و443.
+   في Coolify أضف Domain لخدمة `web` على المنفذ الداخلي `8000` ودع proxy
+   الافتراضي يصدر HTTPS. أبقِ `COOKIE_SECURE=true`. الموقع والـAPI من نفس
+   الأصل ولا يحتاجان CORS مفتوحًا؛ `TRUSTED_HOSTS` يقيّد Host header.
+9. تحقق من حالة الحاويات والسجلات، ثم اختبر `https://النطاق/health` و
+   `/ready`، الصفحة الرئيسية، تسجيل الدخول، المنتجات والملفات الثابتة. `/ready`
+   يفشل إذا تعذر PostgreSQL أو لم يكن Alembic revision عند head الخاص بالإصدار.
 
 لإيقاف الحاويات:
 
@@ -112,7 +207,7 @@ WhatsApp للحملات، ثم migration لاحقة أزالتها. تُحفظ �
 .venv\Scripts\python.exe -m alembic check              # هل الموديل بياخالف الداتابيز؟
 ```
 
-الـhead الحالي هو `b8c9d0e1f2a3` و السلسلة 22 تهجير.
+الـhead الحالي هو `e9f3b7a1c2d4`، والسلسلة تتكون من 24 migration.
 
 سلسلة التهجير أعيد تأسيسها عند `852de6ed0909` (البداية من الأول لآخر).
 قاعدة بيانات موجودة بـrevision قديم محذوف (مثل `0003_quantity_numeric`)

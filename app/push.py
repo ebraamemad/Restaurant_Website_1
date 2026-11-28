@@ -44,7 +44,7 @@ import json
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Iterable, List, Optional, Sequence
+from typing import Any, List, Optional, Sequence
 
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
@@ -58,7 +58,6 @@ from app.config import (
     settings,
 )
 from app.models import (
-    Admin,
     Order,
     OrderStatusHistory,
     PushNotification,

@@ -41,6 +41,16 @@ class TestChainStructure:
         names, _, _ = load()
         assert len(names) == len(set(names))
 
+    def test_online_migrations_are_serialized_with_a_postgres_advisory_lock(self) -> None:
+        from pathlib import Path
+
+        source = (Path(__file__).resolve().parents[1] / "alembic" / "env.py").read_text(
+            encoding="utf-8"
+        )
+
+        assert "pg_advisory_lock" in source
+        assert "pg_advisory_unlock" in source
+
     def test_the_new_login_attempts_migration_is_on_the_chain(self) -> None:
         from tools.migration_report import load, order_chain
 

@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     database_url: str
     admin_username: str = "admin"
     admin_password: str = "admin12345"
+    trusted_hosts: str = "*"
     cookie_secure: bool = True
     access_token_expire_minutes: int = 60 * 24
 
@@ -94,6 +95,10 @@ class Settings(BaseSettings):
         """
         return self.app_env.strip().lower() not in NON_PRODUCTION_ENV_NAMES
 
+    @property
+    def trusted_host_list(self) -> list[str]:
+        return [host.strip() for host in self.trusted_hosts.split(",") if host.strip()]
+
     @model_validator(mode="after")
     def _validate_production_secrets(self) -> "Settings":
         if self.is_production:
@@ -124,6 +129,16 @@ class Settings(BaseSettings):
                     "ALLOW_INSECURE_COOKIES_IN_PRODUCTION=true only for a deliberate "
                     "plain-HTTP staging environment."
                 )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_production_trusted_hosts(self) -> "Settings":
+        if self.is_production and (
+            not self.trusted_host_list or "*" in self.trusted_host_list
+        ):
+            raise ValueError(
+                "TRUSTED_HOSTS must list the production hostname(s), not '*'."
+            )
         return self
 
     @model_validator(mode="after")

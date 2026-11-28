@@ -48,7 +48,6 @@ from app.database import get_db
 from app.deps import get_current_admin, verify_admin_csrf
 from app.models import Campaign, ContactImport
 from app.schemas import (
-    CampaignCreateIn,
     CampaignSummaryOut,
     ImportBatchOut,
     ImportRowOut,

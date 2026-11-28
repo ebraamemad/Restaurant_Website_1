@@ -3,16 +3,27 @@ services:
     image: postgres:17-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-restaurant}
-      POSTGRES_USER: ${POSTGRES_USER:-restaurant}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
-      interval: 5s
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
       timeout: 5s
-      retries: 10
+      retries: 5
+      start_period: 10s
+
+  uploads_permissions:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    user: "0:0"
+    restart: "no"
+    volumes:
+      - restaurant_uploads:/app/app/uploads
+    command: ["sh", "-c", "chown -R 10001:10001 /app/app/uploads"]
 
   web:
     build:
@@ -22,34 +33,45 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      uploads_permissions:
+        condition: service_completed_successfully
     environment:
-      APP_ENV: ${APP_ENV:-production}
-      APP_SECRET_KEY: ${APP_SECRET_KEY:?Set APP_SECRET_KEY in .env}
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-restaurant}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-restaurant}
-      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env}
-      # الكوكيز لازم تكون secure بـdefault. التطبيق بيرفض يقلع في production
-      # لو الكوكيز مش secure، فالتغيير هنا مقصود: أي نشر على HTTP لازم
-      # يكون صريح بـCOOKIE_SECURE=false في .env
-      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      APP_NAME: ${APP_NAME:-Restaurant}
+      APP_ENV: production
+      APP_SECRET_KEY: ${APP_SECRET_KEY:?Set APP_SECRET_KEY}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:?Set POSTGRES_USER}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:?Set POSTGRES_DB}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:?Set ADMIN_USERNAME}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD}
+      COOKIE_SECURE: "true"
       COOKIE_SAMESITE: ${COOKIE_SAMESITE:-lax}
+      TRUSTED_HOSTS: ${TRUSTED_HOSTS:?Set TRUSTED_HOSTS}
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:?Set FORWARDED_ALLOW_IPS}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
-      LOG_FORMAT: ${LOG_FORMAT:-text}
-      # يبقى فاضي أو "*" بس لو التطبيق مكشوف مباشرة ورا proxy ما فيش
-      # حاجة تانية وراه — غير كده حط IP الـproxy أو شبكته.
-      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
-    ports:
-      - "${WEB_PORT:-8000}:8000"
+      LOG_FORMAT: ${LOG_FORMAT:-json}
+      ADMIN_LOGIN_MAX_ATTEMPTS: ${ADMIN_LOGIN_MAX_ATTEMPTS:-5}
+      ADMIN_LOGIN_MAX_ATTEMPTS_PER_IP: ${ADMIN_LOGIN_MAX_ATTEMPTS_PER_IP:-20}
+      ADMIN_LOGIN_WINDOW_MINUTES: ${ADMIN_LOGIN_WINDOW_MINUTES:-15}
+      ADMIN_LOGIN_MAX_ROWS_PER_KEY: ${ADMIN_LOGIN_MAX_ROWS_PER_KEY:-50}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:owner@example.com}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      PUSH_SEND_TIMEOUT_SECONDS: ${PUSH_SEND_TIMEOUT_SECONDS:-10}
+      PUSH_ALLOWED_ENDPOINT_HOSTS: ${PUSH_ALLOWED_ENDPOINT_HOSTS:-fcm.googleapis.com,updates.push.services.mozilla.com,web.push.apple.com,push.services.mozilla.com}
+    expose:
+      - "8000"
     volumes:
       - restaurant_uploads:/app/app/uploads
-    # /ready مش /health: الـliveness مش بيتكلم مع الداتابيز، والـreadiness
-    # بي.accessها. ده اللي يخلي الـcontainer يتشال من الـload balancer
-    # لما الـDB تبطّ.
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3)"]
-      interval: 10s
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3)"
+      interval: 15s
       timeout: 5s
       retries: 5
+      start_period: 20s
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
 
 volumes:
   postgres_data:

@@ -7,19 +7,18 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt \
+    && pip check \
+    && useradd --system --uid 10001 --create-home app \
+    && mkdir -p /app/app/uploads \
+    && chown -R app:app /app
 
-COPY alembic.ini .
-COPY alembic ./alembic
-COPY app ./app
-COPY .env.example ./.env.example
+COPY --chown=app:app alembic.ini .
+COPY --chown=app:app alembic ./alembic
+COPY --chown=app:app app ./app
 
-RUN mkdir -p /app/app/uploads
+USER app
 
 EXPOSE 8000
 
-# --forwarded-allow-ips: من غيرها، uvicorn بيشوف كل الطلبات جاية من
-# 127.0.0.1 وميقدرش يميّز عميل عن التاني في اللوجات ولا في rate limiting.
-# الافتراضي 127.0.0.1 ينفع لو مفيش proxy، أو لو في proxy على نفس الـhost.
-# غيّره من متغير البيئة لما يكون في proxy بعيد.
-CMD ["sh", "-c", "python -m alembic upgrade head && python -m app.seed_admin && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --forwarded-allow-ips=${FORWARDED_ALLOW_IPS:-127.0.0.1}"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
