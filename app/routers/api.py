@@ -24,6 +24,7 @@ from app.models import (
     PaymentMethod,
     Product,
     ProductOptionGroup,
+    ProductWeightOption,
     PushNotification,
 )
 from app.order_tracking import (
@@ -329,7 +330,13 @@ def preview_order(payload: OrderPreviewIn, db: Session = Depends(get_db)) -> Ord
             item_note=line.item_note,
             weight_option_id=line.weight_option.id if line.weight_option else None,
             weight_option_name=line.weight_option.name if line.weight_option else None,
-            weight_grams=line.weight_option.grams if line.weight_option else None,
+            weight_grams=(
+                line.weight_option.grams
+                if line.weight_option
+                else line.quantity * 250
+                if line.product.selling_mode == "weight"
+                else None
+            ),
         )
         for line in pricing.lines
     ]
@@ -421,9 +428,17 @@ def reorder_order(payload: ReorderIn, db: Session = Depends(get_db)) -> ReorderO
                 )
             )
             continue
+        reorder_quantity = source.quantity
+        if source.weight_option_id is not None:
+            weight_grams = source.weight_grams_snapshot
+            if weight_grams is None:
+                weight_option = db.get(ProductWeightOption, source.weight_option_id)
+                weight_grams = weight_option.grams if weight_option else None
+            if weight_grams is not None:
+                reorder_quantity = max(1, weight_grams // 250)
         candidate = CartItemIn(
             product_id=source.product_id,
-            quantity=source.quantity,
+            quantity=reorder_quantity,
             weight_option_id=source.weight_option_id,
             # `option_id`/`addon_id` بتبقى `NULL` لو العنصر اتشال بعد
             # الطلب. السطر بيتخطّى مع سبب من `resolve_priced_lines`

@@ -189,6 +189,8 @@ def _items_out(order: Order) -> List[OrderItemOut]:
             options=[o.name for o in item.options],
             addons=[a.name for a in item.addons],
             item_note=item.item_note,
+            weight_option_name=item.weight_option_name_snapshot,
+            weight_grams=item.weight_grams_snapshot,
         )
         for item in order.items
     ]

@@ -193,7 +193,7 @@
   <div class="table-wrap">
     <table class="admin-table">
       <thead>
-        <tr><th>الصنف</th><th>الكمية</th><th>سعر الوحدة</th><th>الإجمالي</th></tr>
+        <tr><th>الصنف</th><th>الكمية</th><th>سعر القطعة/الكيلو</th><th>الإجمالي</th></tr>
       </thead>
       <tbody>
         {% for item in order.items %}
@@ -214,8 +214,16 @@
                 <div class="cell-sub" style="color:rgb(180 83 9)">ملاحظة: {{ item.item_note }}</div>
               {% endif %}
             </td>
-            <td class="cell-main">{{ item.quantity }}</td>
-            <td class="num">{{ subtotal_label(item.unit_price) }}</td>
+            <td class="cell-main">
+              {% if item.weight_grams_snapshot %}
+                {{ format_weight_quantity(item.weight_grams_snapshot // 250) }}
+              {% else %}
+                {{ item.quantity }}
+              {% endif %}
+            </td>
+            <td class="num">
+              {{ subtotal_label(item.unit_price) }}{% if item.weight_grams_snapshot and not item.weight_option_name_snapshot %} / كيلو{% endif %}
+            </td>
             <td class="cell-main num">{{ subtotal_label(item.line_total) }}</td>
           </tr>
         {% else %}

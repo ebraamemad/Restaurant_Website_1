@@ -12,6 +12,20 @@ const Cart = {
   write(items) {
     localStorage.setItem(CART_KEY, JSON.stringify(items));
   },
+  syncWeight(item) {
+    if (!item.weightOptions?.length) return item;
+    const quarterCount = Math.max(1, Math.floor(Number(item.quantity || 1)));
+    const grams = quarterCount * 250;
+    const weight = item.weightOptions.find((w) => Number(w.grams) === grams);
+    if (weight) {
+      item.quantity = quarterCount;
+      item.weightOptionId = Number(weight.id);
+      item.weightOptionName = weight.name;
+      item.weightGrams = grams;
+      item.weightPrice = Number(weight.price);
+    }
+    return item;
+  },
   // نفس المنتج + نفس الخيارات + نفس الإضافات + نفس الملاحظة = نفس السطر.
   // اختلاف أي حاجة فيهم = سطر منفصل.
   lineId(productId, optionIds = [], addonIds = [], note = "", weightOptionId = null) {
@@ -33,13 +47,15 @@ const Cart = {
     );
     const found = items.find((i) => i.lineId === id);
     if (found) {
-      found.quantity = Math.min(999, found.quantity + item.quantity);
+      found.quantity += item.quantity;
+      this.syncWeight(found);
     } else {
-      items.push({
+      const cartItem = {
         lineId: id,
         id: item.id,
         name: item.name,
         price: Number(item.base_price ?? item.price ?? 0),
+        sellingMode: item.sellingMode || "piece",
         quantity: item.quantity,
         options: item.options || [],
         optionIds,
@@ -50,7 +66,10 @@ const Cart = {
         weightOptionName: item.weightOptionName || null,
         weightGrams: item.weightGrams ? Number(item.weightGrams) : null,
         weightPrice: item.weightPrice ? Number(item.weightPrice) : null,
-      });
+        weightOptions: item.weightOptions || [],
+      };
+      if (cartItem.weightOptions.length) this.syncWeight(cartItem);
+      items.push(cartItem);
     }
     this.write(items);
     return items;
@@ -84,6 +103,7 @@ const Cart = {
           id: product.id,
           name: product.name,
           base_price: product.base_price,
+          sellingMode: product.selling_mode || "piece",
           weightOptionId: line.weight_option_id || null,
           weightOptionName: (product.weight_options || [])
             .find((w) => w.id === line.weight_option_id)?.name || null,
@@ -91,6 +111,7 @@ const Cart = {
             .find((w) => w.id === line.weight_option_id)?.grams || null,
           weightPrice: (product.weight_options || [])
             .find((w) => w.id === line.weight_option_id)?.price || null,
+          weightOptions: product.weight_options || [],
           quantity: line.quantity,
           options: this.namedOptions(product, optionIds),
           optionIds,
@@ -490,6 +511,25 @@ function storeCart() {
     formatPrice(value) {
       return Number(value || 0).toFixed(2);
     },
+    formatWeightQuantity(item) {
+      if (
+        item.sellingMode !== "weight" &&
+        !item.weightOptionId &&
+        !item.weightGrams
+      ) return String(item.quantity);
+      const quarters = Math.floor(Number(item.quantity || 1));
+      const kilos = Math.floor(quarters / 4);
+      const remainder = quarters % 4;
+      if (kilos === 0) {
+        if (remainder === 1) return "1/4 كيلو";
+        if (remainder === 2) return "1/2 كيلو";
+        if (remainder === 3) return "3/4 كيلو";
+      }
+      if (remainder === 0) return `${kilos} كيلو`;
+      if (remainder === 1) return `${kilos} و1/4 كيلو`;
+      if (remainder === 2) return `${kilos} و1/2 كيلو`;
+      return `${kilos} و3/4 كيلو`;
+    },
 
     // استجابة 422 من FastAPI بترجع detail كقائمة أخطاء، مش نص.
     // بناخد أول رسالة human-readable عشان نعرضها للعميل.
@@ -518,7 +558,11 @@ function storeCart() {
 
     // سعر الوحدة = سعر المنتج + الإضافات + الخيارات (للعرض فقط — الـBackend بيعيد التحقق)
     unitPrice(item) {
-      const base = Number(item.weightPrice ?? item.price ?? item.base_price ?? 0);
+      const base = Number(
+        item.weightOptionId
+          ? item.weightPrice ?? item.price ?? 0
+          : item.price ?? item.base_price ?? 0
+      );
       const addons = (item.addons || []).reduce(
         (sum, a) => sum + Number(a.price || 0),
         0
@@ -531,6 +575,23 @@ function storeCart() {
     },
     // إجمالي السطر = سعر الوحدة × الكمية
     lineTotal(item) {
+      if (item.weightOptionId) {
+        return this.unitPrice(item);
+      }
+      if (item.sellingMode === "weight") {
+        const options = (item.options || []).reduce(
+          (sum, o) => sum + Number(o.price_adjustment || 0),
+          0
+        );
+        const addons = (item.addons || []).reduce(
+          (sum, a) => sum + Number(a.price || 0),
+          0
+        );
+        return Math.round(
+          (Number(item.price || 0) * Number(item.quantity || 0) / 4 +
+            options + addons) * 100 + Number.EPSILON
+        ) / 100;
+      }
       return this.unitPrice(item) * Number(item.quantity || 0);
     },
     count() {
@@ -545,11 +606,11 @@ function storeCart() {
     // كمية كارت المنتج (أرقام صحيحة)
     setProductQty(productId, value) {
       let n = Math.floor(Number(value) || 1);
-      this.qtyMap[productId] = Math.min(999, Math.max(1, n));
+      this.qtyMap[productId] = Math.max(1, n);
     },
     increaseProductQty(productId) {
       const cur = Number(this.qtyMap[productId] || 1);
-      this.qtyMap[productId] = Math.min(999, cur + 1);
+      this.qtyMap[productId] = cur + 1;
     },
     decreaseProductQty(productId) {
       const cur = Number(this.qtyMap[productId] || 1);
@@ -569,13 +630,14 @@ function storeCart() {
       );
       const found = this.items.find((i) => i.lineId === id);
       if (found) {
-        found.quantity = Math.min(999, found.quantity + qty);
+        found.quantity += qty;
       } else {
         this.items.push({
           lineId: id,
           id: product.id,
           name: product.name,
           price: Number(product.base_price ?? product.price ?? 0),
+          sellingMode: product.sellingMode || "piece",
           quantity: qty,
           options: product.options || [],
           optionIds,
@@ -586,6 +648,7 @@ function storeCart() {
           weightOptionName: product.weightOptionName || null,
           weightGrams: product.weightGrams || null,
           weightPrice: product.weightPrice || null,
+          weightOptions: product.weightOptions || [],
         });
       }
       this.persist();
@@ -594,20 +657,30 @@ function storeCart() {
 
     // كمية سطر السلة (أرقام صحيحة)
     increaseQty(item) {
-      item.quantity = Math.min(999, Number(item.quantity || 1) + 1);
+      if (item.weightOptions?.length) {
+        item.quantity = Number(item.quantity || 1) + 1;
+        Cart.syncWeight(item);
+      } else {
+        item.quantity = Number(item.quantity || 1) + 1;
+      }
       this.persist();
       this.refreshPreview();
     },
     decreaseQty(item) {
-      item.quantity = Math.max(1, Number(item.quantity || 1) - 1);
+      if (item.weightOptions?.length) {
+        item.quantity = Math.max(1, Number(item.quantity || 1) - 1);
+        Cart.syncWeight(item);
+      } else {
+        item.quantity = Math.max(1, Number(item.quantity || 1) - 1);
+      }
       this.persist();
       this.refreshPreview();
     },
     setQty(item, value) {
       let n = Math.floor(Number(value) || 1);
       if (n < 1) n = 1;
-      if (n > 999) n = 999;
       item.quantity = n;
+      if (item.weightOptions?.length) Cart.syncWeight(item);
       this.persist();
       this.refreshPreview();
     },
@@ -741,9 +814,6 @@ function productDetail(product, addons, optionGroups, weightOptions) {
     product,
     addons,
     optionGroups: optionGroups || [],
-    weightOptions: (weightOptions || []).filter((w) => w.is_active),
-    selectedWeightId: null,
-    selectedWeight: null,
     groupSelections: {}, // groupId -> [optionId, ...]
     selectedAddons: [],
     quantity: 1,
@@ -752,21 +822,29 @@ function productDetail(product, addons, optionGroups, weightOptions) {
 
     init() {
       for (const g of this.optionGroups) this.groupSelections[g.id] = [];
-      if (this.product.selling_mode === "weight" && this.weightOptions.length) {
-        const defaultWeight = this.weightOptions[0];
-        this.selectedWeightId = defaultWeight.id;
-        this.selectedWeight = defaultWeight;
-      }
     },
 
-    selectWeight(weight) {
-      this.selectedWeightId = weight.id;
-      this.selectedWeight = weight;
+    selectWeightQuantity(quarters) {
+      this.quantity = Math.max(1, Math.floor(Number(quarters) || 1));
       this.error = "";
     },
 
     formatPrice(value) {
       return Number(value || 0).toFixed(2);
+    },
+    formatWeightQuantity(quantity = this.quantity) {
+      const quarters = Math.floor(Number(quantity || 1));
+      const kilos = Math.floor(quarters / 4);
+      const remainder = quarters % 4;
+      if (kilos === 0) {
+        if (remainder === 1) return "1/4 كيلو";
+        if (remainder === 2) return "1/2 كيلو";
+        if (remainder === 3) return "3/4 كيلو";
+      }
+      if (remainder === 0) return `${kilos} كيلو`;
+      if (remainder === 1) return `${kilos} و1/4 كيلو`;
+      if (remainder === 2) return `${kilos} و1/2 كيلو`;
+      return `${kilos} و3/4 كيلو`;
     },
 
     pickedIds(group) {
@@ -824,13 +902,17 @@ function productDetail(product, addons, optionGroups, weightOptions) {
       );
     },
     totalPrice() {
-      const base = this.product.selling_mode === "weight"
-        ? Number(this.selectedWeight?.price || 0)
-        : Number(this.product.base_price || 0);
-      return (base + this.addonTotal() + this.optionsTotal()) * this.quantity;
+      const base = Number(this.product.base_price || 0);
+      const extras = this.addonTotal() + this.optionsTotal();
+      if (this.product.selling_mode === "weight") {
+        return Math.round(
+          (base * this.quantity / 4 + extras) * 100 + Number.EPSILON
+        ) / 100;
+      }
+      return (base + extras) * this.quantity;
     },
     inc() {
-      this.quantity = Math.min(999, this.quantity + 1);
+      this.quantity += 1;
     },
     dec() {
       this.quantity = Math.max(1, this.quantity - 1);
@@ -854,10 +936,6 @@ function productDetail(product, addons, optionGroups, weightOptions) {
 
     addToCart() {
       if (!this.validateSelections()) return;
-      if (this.product.selling_mode === "weight" && !this.selectedWeight) {
-        this.error = "من فضلك اختر وزنًا للمنتج";
-        return;
-      }
       const chosenOptions = this.chosenOptions().map((o) => ({
         id: o.id,
         name: o.name,
@@ -872,18 +950,7 @@ function productDetail(product, addons, optionGroups, weightOptions) {
         id: this.product.id,
         name: this.product.name,
         base_price: Number(this.product.base_price),
-        weightOptionId: this.product.selling_mode === "weight"
-          ? this.selectedWeight.id
-          : null,
-        weightOptionName: this.product.selling_mode === "weight"
-          ? this.selectedWeight.name
-          : null,
-        weightGrams: this.product.selling_mode === "weight"
-          ? Number(this.selectedWeight.grams)
-          : null,
-        weightPrice: this.product.selling_mode === "weight"
-          ? Number(this.selectedWeight.price)
-          : null,
+        sellingMode: this.product.selling_mode,
         quantity: this.quantity,
         options: chosenOptions,
         optionIds: chosenOptions.map((o) => o.id),

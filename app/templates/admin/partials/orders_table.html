@@ -52,7 +52,14 @@
             <td>
               {% for item in order.items %}
                 <div class="mb-1">
-                  <span class="cell-main">{{ item.product_name }} x {{ item.quantity }}</span>
+                  <span class="cell-main">
+                    {{ item.product_name }}
+                    {% if item.weight_grams_snapshot %}
+                      - {{ format_weight_quantity(item.weight_grams_snapshot // 250) }}
+                    {% else %}
+                      x {{ item.quantity }}
+                    {% endif %}
+                  </span>
                   {% if item.options %}
                     <div class="cell-sub" style="color:rgb(79 70 229)">
                       {% for opt in item.options %}{{ opt.group_name ~ ": " if opt.group_name }}{{ opt.name }} (+{{ opt.price_adjustment }}){% if not loop.last %}, {% endif %}{% endfor %}

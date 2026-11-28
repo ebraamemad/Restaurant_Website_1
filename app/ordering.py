@@ -159,17 +159,21 @@ def resolve_priced_lines(db: Session, items: List["CartItemIn"]) -> List[PricedL
 
         weight_option: Optional[ProductWeightOption] = None
         if product.selling_mode == "weight":
-            if item.weight_option_id is None:
-                raise HTTPException(
-                    status.HTTP_400_BAD_REQUEST,
-                    f"يجب اختيار وزن للمنتج: {product.name}",
-                )
-            weight_option = weight_options_by_id.get(item.weight_option_id)
-            if weight_option is None or weight_option.product_id != product.id:
-                raise HTTPException(
-                    status.HTTP_400_BAD_REQUEST,
-                    f"اختيار الوزن غير صالح للمنتج: {product.name}",
-                )
+            if item.weight_option_id is not None:
+                # Compatibility for carts and API clients using the old,
+                # explicitly-priced weight options.
+                weight_option = weight_options_by_id.get(item.weight_option_id)
+                if weight_option is None or weight_option.product_id != product.id:
+                    raise HTTPException(
+                        status.HTTP_400_BAD_REQUEST,
+                        f"اختيار الوزن غير صالح للمنتج: {product.name}",
+                    )
+                expected_grams = item.quantity * 250
+                if weight_option.grams != expected_grams:
+                    raise HTTPException(
+                        status.HTTP_400_BAD_REQUEST,
+                        f"الكمية غير متوافقة مع اختيار الوزن للمنتج: {product.name}",
+                    )
         elif item.weight_option_id is not None:
             raise HTTPException(
                 status.HTTP_400_BAD_REQUEST,
@@ -232,14 +236,19 @@ def resolve_priced_lines(db: Session, items: List["CartItemIn"]) -> List[PricedL
             selected_addons.append(addon)
 
         options_adjustment = sum((option.price_adjustment for option in selected_options), ZERO)
-        base_line_price = (
-            weight_option.price
-            if weight_option is not None
-            else product.base_price
-        )
-        unit_price = quantize_money(base_line_price + options_adjustment)
         addons_total = quantize_money(sum((a.price for a in selected_addons), ZERO))
-        line_total = quantize_money((unit_price + addons_total) * item.quantity)
+        if weight_option is not None:
+            unit_price = quantize_money(weight_option.price + options_adjustment)
+            line_total = quantize_money(unit_price + addons_total)
+        elif product.selling_mode == "weight":
+            unit_price = quantize_money(product.base_price + options_adjustment)
+            weight_total = quantize_money(
+                product.base_price * Decimal(item.quantity) / Decimal(4)
+            )
+            line_total = quantize_money(weight_total + options_adjustment + addons_total)
+        else:
+            unit_price = quantize_money(product.base_price + options_adjustment)
+            line_total = quantize_money((unit_price + addons_total) * item.quantity)
 
         display_name = product.name
         if weight_option is not None:

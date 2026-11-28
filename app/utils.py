@@ -167,6 +167,17 @@ async def save_image(upload: UploadFile, folder: Path) -> str:
     return f"/uploads/{folder.name}/{filename}"
 
 
+def format_weight_quantity(quarters: int) -> str:
+    quarters = max(1, int(quarters or 1))
+    kilos, remainder = divmod(quarters, 4)
+    if kilos == 0:
+        return {1: "1/4 كيلو", 2: "1/2 كيلو", 3: "3/4 كيلو"}[remainder]
+    if remainder == 0:
+        return f"{kilos} كيلو"
+    suffix = {1: "1/4", 2: "1/2", 3: "3/4"}[remainder]
+    return f"{kilos} و{suffix} كيلو"
+
+
 def build_whatsapp_message(
     settings: RestaurantSettings,
     order_id: Optional[int],
@@ -208,7 +219,30 @@ def build_whatsapp_message(
 
     lines.extend(["", "المنتجات:"])
     for item in items:
-        lines.append(f"- {item['name']} × {item['quantity']} = {money(item['line_total'])} {settings.currency}")
+        if item.get("weight_name"):
+            quantity_text = format_weight_quantity(
+                item.get("weight_quantity_quarters")
+                or (item.get("weight_grams", 250) // 250)
+            )
+            lines.append(
+                f"- {item['name']} — الكمية: {quantity_text} "
+                f"= {money(item['line_total'])} {settings.currency}"
+            )
+        elif item.get("weight_quantity_quarters") is not None:
+            quantity_text = format_weight_quantity(item["weight_quantity_quarters"])
+            lines.append(
+                f"- {item['name']} — الكمية: {quantity_text} "
+                f"= {money(item['line_total'])} {settings.currency}"
+            )
+            if item.get("weight_unit_price") is not None:
+                lines.append(
+                    f"  سعر الكيلو: {money(item['weight_unit_price'])} {settings.currency}"
+                )
+        else:
+            lines.append(
+                f"- {item['name']} × {item['quantity']} "
+                f"= {money(item['line_total'])} {settings.currency}"
+            )
         if item.get("weight_name"):
             weight_text = item["weight_name"]
             if item.get("weight_grams"):

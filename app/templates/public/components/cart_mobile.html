@@ -101,14 +101,8 @@
                             −
                         </button>
 
-                        <input
-                            x-model.number="item.quantity"
-                            @change="setQty(item, item.quantity)"
-                            type="number"
-                            min="1"
-                            max="999"
-                            step="1"
-                            class="w-16 rounded-lg border text-center py-2">
+                        <span class="min-w-24 rounded-lg border px-2 text-center text-sm leading-10"
+                              x-text="formatWeightQuantity(item)"></span>
 
                         <button
                             class="touch-target h-10 w-10 rounded-lg bg-slate-200 text-lg font-bold"

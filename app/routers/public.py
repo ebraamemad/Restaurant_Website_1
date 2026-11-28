@@ -51,6 +51,7 @@ from app.utils import (
     build_tracking_url,
     build_whatsapp_message,
     build_whatsapp_url,
+    format_weight_quantity,
     is_within_ordering_hours,
     new_tracking_credentials,
     normalize_phone,
@@ -64,6 +65,7 @@ templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 templates.env.globals["theme_colors"] = parse_theme_colors
 
 logger = logging.getLogger(__name__)
+templates.env.globals["format_weight_quantity"] = format_weight_quantity
 
 
 def get_settings(db: Session) -> RestaurantSettings:
@@ -757,9 +759,23 @@ def create_order(payload: OrderCreate, db: Session = Depends(get_db)) -> OrderCr
             item_note=line.item_note,
             weight_option_id=line.weight_option.id if line.weight_option else None,
             weight_option_name_snapshot=line.weight_option.name if line.weight_option else None,
-            weight_grams_snapshot=line.weight_option.grams if line.weight_option else None,
-            weight_unit_price_snapshot=line.weight_option.price if line.weight_option else None,
-            weight_ordered_quantity_snapshot=line.quantity if line.weight_option else None,
+            weight_grams_snapshot=(
+                line.weight_option.grams
+                if line.weight_option
+                else line.quantity * 250
+                if line.product.selling_mode == "weight"
+                else None
+            ),
+            weight_unit_price_snapshot=(
+                line.weight_option.price
+                if line.weight_option
+                else line.product.base_price
+                if line.product.selling_mode == "weight"
+                else None
+            ),
+            weight_ordered_quantity_snapshot=(
+                line.quantity if line.product.selling_mode == "weight" else None
+            ),
         )
         for addon in line.addons:
             order_item.addons.append(
@@ -785,8 +801,23 @@ def create_order(payload: OrderCreate, db: Session = Depends(get_db)) -> OrderCr
                 "addons": [(a.name, a.price) for a in line.addons],
                 "note": line.item_note,
                 "weight_name": line.weight_option.name if line.weight_option else None,
-                "weight_grams": line.weight_option.grams if line.weight_option else None,
-                "weight_unit_price": line.weight_option.price if line.weight_option else None,
+                "weight_grams": (
+                    line.weight_option.grams
+                    if line.weight_option
+                    else line.quantity * 250
+                    if line.product.selling_mode == "weight"
+                    else None
+                ),
+                "weight_unit_price": (
+                    line.weight_option.price
+                    if line.weight_option
+                    else line.product.base_price
+                    if line.product.selling_mode == "weight"
+                    else None
+                ),
+                "weight_quantity_quarters": (
+                    line.quantity if line.product.selling_mode == "weight" else None
+                ),
             }
         )
 

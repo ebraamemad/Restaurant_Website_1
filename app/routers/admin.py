@@ -58,6 +58,7 @@ from app.utils import (
     THEME_DEFAULTS,
     build_search_variants,
     build_whatsapp_url,
+    format_weight_quantity,
     make_slug,
     normalize_hex_color,
     normalize_phone,
@@ -73,6 +74,7 @@ templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 templates.env.globals["csrf_field"] = csrf_field
 templates.env.globals["theme_colors"] = parse_theme_colors
 templates.env.globals["whatsapp_url"] = lambda phone: build_whatsapp_url(phone, "")
+templates.env.globals["format_weight_quantity"] = format_weight_quantity
 templates.env.globals["payment_labels"] = PAYMENT_METHOD_LABELS
 UPLOADS_DIR = Path(__file__).resolve().parents[1] / "uploads"
 # تسميات الحالات في لوحة التحكم، مفصولة عن `app/order_tracking.py` عن

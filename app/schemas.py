@@ -198,7 +198,10 @@ class AddonForm(BaseModel):
 
 class CartItemIn(BaseModel):
     product_id: int = Field(gt=0)
-    quantity: int = Field(ge=1, le=999)
+    quantity: int = Field(
+        ge=1,
+        description="عدد القطع، أو عدد أرباع الكيلو للمنتجات بالوزن",
+    )
     weight_option_id: Optional[int] = Field(default=None, gt=0)
     option_id: Optional[int] = Field(default=None, gt=0)  #legacy: خيار واحد
     option_ids: List[int] = Field(default=[])
@@ -586,6 +589,8 @@ class OrderItemOut(BaseModel):
     options: List[str] = []
     addons: List[str] = []
     item_note: Optional[str] = None
+    weight_option_name: Optional[str] = None
+    weight_grams: Optional[int] = None
 
 
 class OrderStatusStepOut(BaseModel):
@@ -708,7 +713,7 @@ class ReorderLine(BaseModel):
     """
 
     product_id: int = Field(gt=0)
-    quantity: int = Field(ge=1, le=999)
+    quantity: int = Field(ge=1)
     option_ids: List[int] = Field(default_factory=list)
     addon_ids: List[int] = Field(default_factory=list)
     weight_option_id: Optional[int] = Field(default=None, gt=0)

@@ -23,7 +23,7 @@
         {% endif %}
         <div class="mt-4">
           {% if product.selling_mode == 'weight' %}
-          <p class="text-2xl font-extrabold text-primary">السعر حسب اختيار الوزن</p>
+          <p class="text-2xl font-extrabold text-primary">{{ product.base_price }} {{ settings.currency }} <span class="text-base">/ كيلو</span></p>
           {% else %}
           <p class="text-2xl font-extrabold text-primary">{% if product.base_price != "0.00" and product.base_price != "0" %}{{ product.base_price }} {{ settings.currency }}{% else %}السعر حسب الاختيار{% endif %}</p>
           {% if product.unit %}<span class="text-xs text-slate-500"> / {{ product.unit }}</span>{% endif %}
@@ -32,23 +32,22 @@
       </div>
     </div>
 
-    <!-- اختيارات الوزن الثابتة -->
+    <!-- اختيارات الوزن الأساسية، مستقلة عن خيارات الوزن القديمة -->
     <div class="mt-6 rounded-2xl bg-white p-4 shadow-sm sm:p-6" x-show="product.selling_mode === 'weight'">
       <h2 class="mb-3 text-lg font-bold">اختيار الوزن</h2>
       <div class="grid gap-2 sm:grid-cols-2">
-        <template x-for="weight in weightOptions" :key="weight.id">
-          <label class="flex cursor-pointer items-center justify-between rounded-lg border p-3 transition hover:border-primary"
-                 :class="selectedWeightId === weight.id ? 'border-primary bg-orange-50' : 'border-slate-200'">
+        <template x-for="quarters in [1, 2, 3, 4]" :key="quarters">
+          <button type="button"
+                  class="flex items-center justify-between rounded-lg border p-3 text-right transition hover:border-primary"
+                  :class="quantity === quarters ? 'border-primary bg-orange-50' : 'border-slate-200'"
+                  @click="selectWeightQuantity(quarters)">
             <div class="flex items-center gap-2">
-              <input type="radio" name="weight-option" :value="weight.id"
-                     :checked="selectedWeightId === weight.id"
-                     @change="selectWeight(weight)" class="h-4 w-4 accent-primary">
-              <span class="font-semibold" x-text="weight.name"></span>
+              <span class="font-semibold" x-text="formatWeightQuantity(quarters)"></span>
             </div>
             <span class="font-bold text-primary">
-              <span x-text="formatPrice(weight.price)"></span> {{ settings.currency }}
+              <span x-text="formatPrice(product.base_price * quarters / 4)"></span> {{ settings.currency }}
             </span>
-          </label>
+          </button>
         </template>
       </div>
     </div>
@@ -111,7 +110,8 @@
     <div class="mt-6 flex items-center justify-between rounded-2xl bg-white p-4 shadow-sm">
       <div class="flex items-center gap-3">
         <button type="button" class="h-8 w-8 rounded-full bg-slate-200 text-lg font-bold" @click="dec()">−</button>
-        <span class="min-w-8 text-center font-bold" x-text="quantity"></span>
+        <span class="min-w-24 text-center font-bold"
+              x-text="product.selling_mode === 'weight' ? formatWeightQuantity() : quantity"></span>
         <button type="button" class="h-8 w-8 rounded-full bg-slate-200 text-lg font-bold" @click="inc()">+</button>
       </div>
       <div class="text-lg sm:text-xl font-extrabold text-primary">

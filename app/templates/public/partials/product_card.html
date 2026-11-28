@@ -41,7 +41,7 @@
           {% else %}
           <p class="price-num text-lg font-extrabold text-primary sm:text-xl">{% if product.base_price != "0.00" and product.base_price != "0" %}{{ product.base_price }}{% else %}حسب الاختيار{% endif %}</p>
           {% endif %}
-          <span class="block text-[10px] leading-tight text-slate-500 sm:text-xs">{{ settings.currency }}{% if product.unit %} / {{ product.unit }}{% endif %}</span>
+          <span class="block text-[10px] leading-tight text-slate-500 sm:text-xs">{{ settings.currency }}{% if product.selling_mode == 'weight' %} / كيلو{% elif product.unit %} / {{ product.unit }}{% endif %}</span>
         </div>
         {% if has_options %}
         <a href="/products/{{ product.slug }}" onclick="event.stopPropagation()"
@@ -50,7 +50,7 @@
           <span class="hidden sm:inline">اختر الخيارات</span>
         </a>
         {% else %}
-        <button type="button" @click.stop='add({ id: {{ product.id }}, name: {{ product.name|tojson|safe }}, base_price: {{ product.base_price }}, quantity: 1 })'
+        <button type="button" @click.stop='add({ id: {{ product.id }}, name: {{ product.name|tojson|safe }}, base_price: {{ product.base_price }}, sellingMode: {{ product.selling_mode|tojson|safe }}, quantity: 1 })'
           class="product-card-action flex shrink-0 items-center justify-center gap-1 rounded-xl bg-primary px-3 py-2 text-[11px] font-bold text-white shadow-sm transition duration-200 hover:bg-secondary sm:mt-2 sm:w-full sm:flex-nowrap sm:rounded-2xl sm:py-3 sm:text-base">
           <span class="sm:hidden">+ أضف</span>
           <span class="hidden sm:inline">أضف للسلة</span>

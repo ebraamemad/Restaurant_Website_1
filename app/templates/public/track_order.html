@@ -57,7 +57,13 @@
         <li class="px-4 py-3">
           <div class="flex items-start justify-between gap-3">
             <div class="min-w-0 flex-1">
-              <p class="text-sm font-semibold text-slate-700">{{ item.quantity }} × {{ item.name }}</p>
+              <p class="text-sm font-semibold text-slate-700">
+                {% if item.weight_grams_snapshot %}
+                  {{ item.name }} — {{ format_weight_quantity(item.weight_grams_snapshot // 250) }}
+                {% else %}
+                  {{ item.quantity }} × {{ item.name }}
+                {% endif %}
+              </p>
               {% if item.options %}
                 <p class="mt-0.5 text-xs text-slate-500">{{ item.options|join('، ') }}</p>
               {% endif %}

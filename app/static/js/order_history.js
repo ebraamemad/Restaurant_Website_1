@@ -41,7 +41,24 @@
   // كلها بتفضل مقروءة من غير ما نطلع كل أصناف كل طلب.
   function itemsPreview(items) {
     if (!Array.isArray(items)) return [];
-    return items.slice(0, 3).map((item) => `${item.quantity} × ${item.name}`);
+    return items.slice(0, 3).map((item) => {
+      if (item.weight_grams) {
+        const quarters = Math.max(1, Math.floor(item.weight_grams / 250));
+        const kilos = Math.floor(quarters / 4);
+        const remainder = quarters % 4;
+        let weight = "";
+        if (kilos === 0) {
+          weight = remainder === 1 ? "1/4 كيلو" : remainder === 2 ? "1/2 كيلو" : "3/4 كيلو";
+        } else if (remainder === 0) {
+          weight = `${kilos} كيلو`;
+        } else {
+          const suffix = remainder === 1 ? "1/4" : remainder === 2 ? "1/2" : "3/4";
+          weight = `${kilos} و${suffix} كيلو`;
+        }
+        return `${item.name} — ${weight}`;
+      }
+      return `${item.quantity} × ${item.name}`;
+    });
   }
 
   /** حالة الدفع + الرسوم المعلّقة في سطر واحد تحت الإجمالي. */

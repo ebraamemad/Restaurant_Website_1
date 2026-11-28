@@ -168,3 +168,38 @@ class TestWhatsAppHandoffAndIdempotency:
         assert second.status_code == 200
         assert first.json()["order_id"] == second.json()["order_id"]
         assert len(db.scalars(select(Order).where(Order.idempotency_key == payload["idempotency_key"])).all()) == 1
+
+    def test_weight_order_saves_quarter_quantity_and_price_snapshots(
+        self, client: TestClient, db, menu
+    ) -> None:
+        from sqlalchemy import select
+        from sqlalchemy.orm import selectinload
+
+        from app.models import Order
+
+        menu.selling_mode = "weight"
+        menu.base_price = Decimal("80.00")
+        db.commit()
+
+        payload = _order_payload(SAMPLE, menu.id)
+        payload["items"] = [{"product_id": menu.id, "quantity": 5}]
+        response = client.post("/orders", json=payload)
+
+        assert response.status_code == 200, response.text
+        assert response.json()["subtotal"] == "100.00"
+        order = db.scalar(
+            select(Order)
+            .where(Order.id == response.json()["order_id"])
+            .options(selectinload(Order.items))
+        )
+        assert order is not None
+        item = order.items[0]
+        assert item.quantity == 5
+        assert item.unit_price == Decimal("80.00")
+        assert item.line_total == Decimal("100.00")
+        assert item.weight_option_id is None
+        assert item.weight_option_name_snapshot is None
+        assert item.weight_grams_snapshot == 1250
+        assert item.weight_unit_price_snapshot == Decimal("80.00")
+        assert item.weight_ordered_quantity_snapshot == 5
+        assert "1 و1/4 كيلو" in order.whatsapp_message
