@@ -59,6 +59,7 @@ from app.schemas import (
     ProductOptionOut,
     ProductOut,
     OptionGroupOut,
+    ProductWeightOptionOut,
     PushNotificationOut,
     PushStatusOut,
     PushSubscriptionIn,
@@ -154,6 +155,7 @@ def product_by_id_api(product_id: int, db: Session = Depends(get_db)) -> Product
             selectinload(Product.category),
             selectinload(Product.options),
             selectinload(Product.addons),
+            selectinload(Product.weight_options),
             selectinload(Product.option_groups).selectinload(ProductOptionGroup.options),
         )
     )
@@ -161,6 +163,13 @@ def product_by_id_api(product_id: int, db: Session = Depends(get_db)) -> Product
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Product not found")
 
     detail = ProductDetailOut.model_validate(product)
+    detail.weight_options = [
+        ProductWeightOptionOut.model_validate(w)
+        for w in sorted(
+            (w for w in product.weight_options if w.is_active),
+            key=lambda w: (w.sort_order, w.name),
+        )
+    ]
     detail.options = [
         ProductOptionOut.model_validate(o)
         for o in sorted(
@@ -197,6 +206,7 @@ def product_detail_api(product_slug: str, db: Session = Depends(get_db)) -> Prod
             selectinload(Product.category),
             selectinload(Product.options),
             selectinload(Product.addons),
+            selectinload(Product.weight_options),
             selectinload(Product.option_groups).selectinload(ProductOptionGroup.options),
         )
     )
@@ -204,6 +214,13 @@ def product_detail_api(product_slug: str, db: Session = Depends(get_db)) -> Prod
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Product not found")
 
     detail = ProductDetailOut.model_validate(product)
+    detail.weight_options = [
+        ProductWeightOptionOut.model_validate(w)
+        for w in sorted(
+            (w for w in product.weight_options if w.is_active),
+            key=lambda w: (w.sort_order, w.name),
+        )
+    ]
     detail.options = [
         ProductOptionOut.model_validate(o)
         for o in sorted((o for o in product.options if o.is_available), key=lambda o: (o.sort_order, o.name))
@@ -310,6 +327,9 @@ def preview_order(payload: OrderPreviewIn, db: Session = Depends(get_db)) -> Ord
             line_total=line.line_total,
             options=[o.name for o in line.options],
             item_note=line.item_note,
+            weight_option_id=line.weight_option.id if line.weight_option else None,
+            weight_option_name=line.weight_option.name if line.weight_option else None,
+            weight_grams=line.weight_option.grams if line.weight_option else None,
         )
         for line in pricing.lines
     ]
@@ -404,6 +424,7 @@ def reorder_order(payload: ReorderIn, db: Session = Depends(get_db)) -> ReorderO
         candidate = CartItemIn(
             product_id=source.product_id,
             quantity=source.quantity,
+            weight_option_id=source.weight_option_id,
             # `option_id`/`addon_id` بتبقى `NULL` لو العنصر اتشال بعد
             # الطلب. السطر بيتخطّى مع سبب من `resolve_priced_lines`
             # في الحالة دي، وده صح: ما نقدرش نرجّعه من غير ما نعرف
@@ -428,6 +449,7 @@ def reorder_order(payload: ReorderIn, db: Session = Depends(get_db)) -> ReorderO
                 quantity=line.quantity,
                 option_ids=[o.id for o in line.options],
                 addon_ids=[a.id for a in line.addons],
+                weight_option_id=line.weight_option.id if line.weight_option else None,
             )
         )
         subtotal += line.line_total

@@ -35,6 +35,7 @@ from app.models import (
     Product,
     ProductOption,
     ProductOptionGroup,
+    ProductWeightOption,
     RestaurantSettings,
 )
 from app.order_tracking import status_label as order_tracking_status_label
@@ -426,7 +427,10 @@ def delete_category(category_id: int, request: Request, db: Session = Depends(ge
 @router.get("/products", response_class=HTMLResponse)
 def products_page(request: Request, q: Optional[str] = None, category_id: Optional[int] = None, db: Session = Depends(get_db)) -> HTMLResponse:
     categories = db.scalars(select(Category).order_by(Category.sort_order, Category.name)).all()
-    statement = select(Product).options(selectinload(Product.category))
+    statement = select(Product).options(
+        selectinload(Product.category),
+        selectinload(Product.weight_options),
+    )
     query = (q or "").strip()
     if query:
         terms = build_search_variants(query)
@@ -451,6 +455,7 @@ async def save_product(
     description: Optional[str] = Form(default=None),
     base_price: Decimal = Form(...),
     unit: str = Form(default="piece"),
+    selling_mode: str = Form(default="piece"),
     sort_order: int = Form(default=0),
     is_available: bool = Form(default=False),
     is_active: bool = Form(default=False),
@@ -472,6 +477,9 @@ async def save_product(
     product.description = description
     product.base_price = base_price
     product.unit = unit
+    if selling_mode not in ("piece", "weight"):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "طريقة البيع غير صالحة")
+    product.selling_mode = selling_mode
     product.sort_order = sort_order
     product.is_available = is_available
     product.is_active = is_active
@@ -480,6 +488,61 @@ async def save_product(
     if image and image.filename:
         product.image_url = await save_image(image, UPLOADS_DIR / "products")
     db.add(product)
+    db.commit()
+    return redirect("/admin/products")
+
+
+@router.post("/products/{product_id}/weight-options")
+def save_weight_option(
+    product_id: int,
+    id: Optional[int] = Form(default=None),
+    name: str = Form(...),
+    grams: int = Form(...),
+    price: Decimal = Form(...),
+    sort_order: int = Form(default=0),
+    is_active: bool = Form(default=False),
+    db: Session = Depends(get_db),
+) -> RedirectResponse:
+    product = db.get(Product, product_id)
+    if product is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Product not found")
+    if product.selling_mode != "weight":
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "المنتج غير مفعّل للبيع بالوزن")
+    name = name.strip()
+    if not name or len(name) > 120:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "اسم اختيار الوزن غير صالح")
+    if grams <= 0:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "الوزن يجب أن يكون أكبر من صفر")
+    if price < 0:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "السعر لا يمكن أن يكون سالبًا")
+
+    option = db.get(ProductWeightOption, id) if id else ProductWeightOption()
+    if option is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "اختيار الوزن غير موجود")
+    if id is not None and option.product_id != product_id:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "اختيار الوزن لا ينتمي للمنتج")
+
+    option.product_id = product_id
+    option.name = name
+    option.grams = grams
+    option.price = quantize_money(price)
+    option.sort_order = max(0, sort_order)
+    option.is_active = is_active
+    db.add(option)
+    db.commit()
+    return redirect("/admin/products")
+
+
+@router.post("/products/{product_id}/weight-options/{option_id}/delete")
+def delete_weight_option(
+    product_id: int,
+    option_id: int,
+    db: Session = Depends(get_db),
+) -> RedirectResponse:
+    option = db.get(ProductWeightOption, option_id)
+    if option is None or option.product_id != product_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "اختيار الوزن غير موجود")
+    option.is_active = False
     db.commit()
     return redirect("/admin/products")
 

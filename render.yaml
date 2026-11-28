@@ -7,7 +7,7 @@ services:
 
     buildCommand: pip install -r requirements.txt
 
-    startCommand: sh -c "python -m alembic upgrade head && python -m app.seed_admin && gunicorn -k uvicorn.workers.UvicornWorker --forwarded-allow-ips='*' --bind 0.0.0.0:8000 app.main:app"
+    startCommand: sh -c "python -m alembic upgrade head && python -m app.seed_admin && uvicorn app.main:app --host 0.0.0.0 --port 8000 --forwarded-allow-ips='*'"
 
     healthCheckPath: /ready
 

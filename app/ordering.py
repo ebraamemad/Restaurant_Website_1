@@ -21,7 +21,17 @@ from fastapi import HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
-from app.models import Addon, Coupon, DeliveryOption, DeliveryZone, Order, Product, ProductOption, ProductOptionGroup
+from app.models import (
+    Addon,
+    Coupon,
+    DeliveryOption,
+    DeliveryZone,
+    Order,
+    Product,
+    ProductOption,
+    ProductOptionGroup,
+    ProductWeightOption,
+)
 from app.utils import ensure_aware, normalize_phone
 
 if TYPE_CHECKING:
@@ -48,6 +58,7 @@ class PricedLine:
     line_total: Decimal
     display_name: str
     item_note: Optional[str] = None
+    weight_option: Optional[ProductWeightOption] = None
 
 
 @dataclass
@@ -124,9 +135,46 @@ def resolve_priced_lines(db: Session, items: List["CartItemIn"]) -> List[PricedL
         ).all()
         addons_by_id = {addon.id: addon for addon in addons}
 
+    weight_option_ids = {
+        item.weight_option_id
+        for item in items
+        if item.weight_option_id is not None
+    }
+    weight_options_by_id: dict[int, ProductWeightOption] = {}
+    if weight_option_ids:
+        weight_options = db.scalars(
+            select(ProductWeightOption).where(
+                ProductWeightOption.id.in_(weight_option_ids),
+                ProductWeightOption.is_active.is_(True),
+            )
+        ).all()
+        weight_options_by_id = {
+            weight_option.id: weight_option
+            for weight_option in weight_options
+        }
+
     lines: List[PricedLine] = []
     for item, merged_option_ids in zip(items, merged_options_per_item):
         product = products_by_id[item.product_id]
+
+        weight_option: Optional[ProductWeightOption] = None
+        if product.selling_mode == "weight":
+            if item.weight_option_id is None:
+                raise HTTPException(
+                    status.HTTP_400_BAD_REQUEST,
+                    f"يجب اختيار وزن للمنتج: {product.name}",
+                )
+            weight_option = weight_options_by_id.get(item.weight_option_id)
+            if weight_option is None or weight_option.product_id != product.id:
+                raise HTTPException(
+                    status.HTTP_400_BAD_REQUEST,
+                    f"اختيار الوزن غير صالح للمنتج: {product.name}",
+                )
+        elif item.weight_option_id is not None:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                f"المنتج يباع بالعدد ولا يدعم اختيار وزن: {product.name}",
+            )
 
         selected_options: List[ProductOption] = []
         for option_id in merged_option_ids:
@@ -184,11 +232,18 @@ def resolve_priced_lines(db: Session, items: List["CartItemIn"]) -> List[PricedL
             selected_addons.append(addon)
 
         options_adjustment = sum((option.price_adjustment for option in selected_options), ZERO)
-        unit_price = quantize_money(product.base_price + options_adjustment)
+        base_line_price = (
+            weight_option.price
+            if weight_option is not None
+            else product.base_price
+        )
+        unit_price = quantize_money(base_line_price + options_adjustment)
         addons_total = quantize_money(sum((a.price for a in selected_addons), ZERO))
         line_total = quantize_money((unit_price + addons_total) * item.quantity)
 
         display_name = product.name
+        if weight_option is not None:
+            display_name += f" ({weight_option.name})"
         if selected_options:
             display_name += " (" + "، ".join(option.name for option in selected_options) + ")"
 
@@ -205,6 +260,7 @@ def resolve_priced_lines(db: Session, items: List["CartItemIn"]) -> List[PricedL
                 line_total=line_total,
                 display_name=display_name,
                 item_note=item_note,
+                weight_option=weight_option,
             )
         )
 

@@ -79,35 +79,6 @@
   </div>
 </div>
 
-{# ===== التفصيل بالقناة =====
-   حملة `both` فيها سطر لكل قناة لنسه العميل. الرقم المخلوط بيقول
-   "20 اتبعت" ومش باصط: 12 إشعار أم 8 واتساب؟ #}
-{% set has_multiple = campaign.channel in ('both', 'whatsapp') %}
-{% if has_multiple %}
-<div class="cols cols-2 mt-3">
-  {% for key, label in channel_labels.items() %}
-    {% set bucket = channel_counts.get(key) or {} %}
-    {% if bucket %}
-    <div class="panel">
-      <div class="panel-body">
-        <div class="flex items-center justify-between gap-2">
-          <span class="font-extrabold text-slate-900">{{ label }}</span>
-          <span class="badge badge-outline">مستلمين {{ bucket.values()|sum }}</span>
-        </div>
-        <div class="mt-3 flex flex-wrap gap-3 text-sm">
-          <span class="badge badge-green">اتبعت {{ bucket.get('sent', 0) }}</span>
-          <span class="badge badge-red">فشل {{ bucket.get('failed', 0) }}</span>
-          <span class="badge badge-slate">متخطى {{ bucket.get('skipped', 0) }}</span>
-          <span class="badge badge-slate">رقم غير صالح {{ bucket.get('invalid', 0) }}</span>
-          <span class="badge badge-amber">لسه مستني {{ bucket.get('pending', 0) }}</span>
-        </div>
-      </div>
-    </div>
-    {% endif %}
-  {% endfor %}
-</div>
-{% endif %}
-
 {# ===== الإرسال والإلغاء ===== #}
 <div class="flex flex-wrap gap-2 mt-5">
   {# الزرارين مبنيين بحالة `draft`/`scheduled` بس. `send_campaign`
@@ -129,68 +100,6 @@
   </p>
   {% endif %}
 </div>
-
-{# ===== المحاولات =====
-   سجلّ `whatsapp_attempts`: كام مرة اتحاول، وبقى إيه في الآخر.
-   `raw` (رد المزوّد الكامل) **مش** بيتعرض — السبب المقطّع والمتنضّف
-   في السطر ده كفاية، والرد الخام ممكن يبان فيه اللي ما لهاش لازمة. #}
-{% if attempts %}
-<div class="panel mt-5">
-  <div class="panel-head">
-    <h2 class="panel-title">محاولات الإرسال</h2>
-  </div>
-  <div class="table-wrap">
-    <table class="admin-table">
-      <thead>
-        <tr>
-          <th>العميل</th>
-          <th>القناة</th>
-          <th>المحاولة</th>
-          <th>إجمالي المحاولات</th>
-          <th>الحالة</th>
-          <th>السبب</th>
-          <th>رد المزوّد</th>
-          <th>المدة</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for attempt in attempts %}
-        <tr>
-          <td>
-            {{ attempt.customer_name or '—' }}
-            {# لقطة من وقت الكتابة، مش join — العميل ممكن يكون اتمسح. #}
-            <div class="cell-sub" dir="ltr">{{ attempt.customer_phone or '—' }}</div>
-          </td>
-          <td>{{ channel_label(attempt.recipient.channel) or attempt.recipient.channel }}</td>
-          <td class="cell-main">#{{ attempt.attempt_number }}</td>
-          <td class="cell-main">{{ attempt.recipient.attempts }}</td>
-          <td>
-            {% if attempt.state == 'sent' %}
-              <span class="badge badge-green">ناجحة</span>
-            {% elif attempt.state == 'failed' %}
-              <span class="badge badge-red">فشلت</span>
-            {% elif attempt.state == 'skipped' %}
-              <span class="badge badge-slate">اتخطّت</span>
-            {% else %}
-              <span class="badge badge-outline">{{ attempt_state_labels.get(attempt.state) or attempt.state }}</span>
-            {% endif %}
-          </td>
-          <td class="cell-sub" style="color:rgb(220 38 38)">{{ attempt.error or '—' }}</td>
-          <td class="cell-sub" dir="ltr">
-            {% if attempt.http_status %}{{ attempt.http_status }}{% endif %}
-            {% if attempt.provider_status %}<span class="muted">{{ attempt.provider_status }}</span>{% endif %}
-            {% if not attempt.http_status and not attempt.provider_status %}—{% endif %}
-          </td>
-          <td class="cell-sub" dir="ltr">
-            {% if attempt.duration_ms is not none %}{{ attempt.duration_ms }} ms{% else %}—{% endif %}
-          </td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-</div>
-{% endif %}
 
 {# ===== تفاصيل الفشل =====
    الفشل مش دايمًا مشكلة عندنا: مشرك WS بيقفل، browser مسح

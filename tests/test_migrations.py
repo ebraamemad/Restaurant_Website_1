@@ -91,11 +91,10 @@ class TestChainStructure:
         assert names["d4e5f6a7b8c9"] == "d4e5f6a7b8c9_phase2_payments_tracking.py"
         assert down["d4e5f6a7b8c9"] == "c3d4e5f6a7b8"
 
-        # (2) و(3) الـhead بيتتبع آخر phase مضافة (Phase 5 — واتساب).
-        # لو الملف اتغيّر، الاختبار هيفصل هنا والرسالة هتبين.
-        assert chain[-1] == "b8c9d0e1f2a3"
-        assert names[chain[-1]] == "b8c9d0e1f2a3_phase5_whatsapp_sending.py"
-        assert down["b8c9d0e1f2a3"] == "a7b8c9d0e1f2"
+        # (2) و(3) الـhead بيتتبع آخر migration مضافة.
+        assert chain[-1] == "e9f3b7a1c2d4"
+        assert names[chain[-1]] == "e9f3b7a1c2d4_add_order_idempotency_key.py"
+        assert down["e9f3b7a1c2d4"] == "d6e1a8b2c4f7"
 
 
 class TestNoDuplicateDdl:

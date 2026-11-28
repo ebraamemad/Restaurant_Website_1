@@ -22,4 +22,4 @@ EXPOSE 8000
 # 127.0.0.1 وميقدرش يميّز عميل عن التاني في اللوجات ولا في rate limiting.
 # الافتراضي 127.0.0.1 ينفع لو مفيش proxy، أو لو في proxy على نفس الـhost.
 # غيّره من متغير البيئة لما يكون في proxy بعيد.
-CMD ["sh", "-c", "python -m alembic upgrade head && python -m app.seed_admin && exec gunicorn -k uvicorn.workers.UvicornWorker --forwarded-allow-ips=${FORWARDED_ALLOW_IPS:-127.0.0.1} --bind 0.0.0.0:8000 app.main:app"]
+CMD ["sh", "-c", "python -m alembic upgrade head && python -m app.seed_admin && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --forwarded-allow-ips=${FORWARDED_ALLOW_IPS:-127.0.0.1}"]

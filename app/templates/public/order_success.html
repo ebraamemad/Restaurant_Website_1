@@ -5,11 +5,33 @@
        style="background: {{ theme.primary }}1a; color: {{ theme.primary }}">
     &#10003;
   </div>
-  <h1 class="mt-6 text-2xl font-bold text-slate-800">طلبك وصلنا</h1>
+  <h1 class="mt-6 text-2xl font-bold text-slate-800">تم تسجيل طلبك</h1>
   <p class="mt-3 max-w-sm text-sm leading-7 text-slate-500">
-    رقم طلبك <span class="font-bold text-slate-700">#{{ order_id }}</span>. هنجهزّه ونبعتلك
-    عليه على رقمك المسجّل.
+    رقم طلبك <span class="font-bold text-slate-700">#{{ order_id }}</span>.
+    افتح واتساب وأرسل الرسالة بنفسك لاستكمال التواصل مع المحل.
+    إرسال الرسالة أو فشله لا يغيّر أن الطلب مسجل في النظام.
   </p>
+  {% if whatsapp_url %}
+  <a id="open-whatsapp" href="{{ whatsapp_url }}" target="_blank" rel="noopener"
+     class="mt-6 inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-7 py-3 text-sm font-bold text-white shadow-lg">
+    فتح واتساب وإرسال الرسالة
+  </a>
+  <button type="button" id="copy-whatsapp" class="mt-3 rounded-xl border px-5 py-2 text-sm font-bold"
+          data-message="{{ whatsapp_message|e }}">
+    نسخ تفاصيل الطلب
+  </button>
+  <script>
+    document.getElementById("copy-whatsapp")?.addEventListener("click", async function () {
+      const message = this.getAttribute("data-message") || "";
+      try {
+        await navigator.clipboard.writeText(message);
+        this.textContent = "تم النسخ";
+      } catch {
+        this.textContent = "انسخ الرسالة يدويًا";
+      }
+    });
+  </script>
+  {% endif %}
   <a href="{{ tracking_url }}"
      class="mt-8 inline-flex items-center gap-2 rounded-xl px-7 py-3 text-sm font-bold text-white shadow-lg transition hover:opacity-90"
      style="background: {{ theme.primary }}">

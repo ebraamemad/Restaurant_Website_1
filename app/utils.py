@@ -20,10 +20,7 @@ from app.models import RestaurantSettings
 ALLOWED_IMAGE_TYPES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
 MAX_IMAGE_SIZE = 3 * 1024 * 1024
 
-# كود الاتصال المصري من غير `+` — نفس قيمة `DIALABLE_PREFIX` في
-# `app.whatsapp.service`. بنكرّرها هنا مش بنستوردها: حزمة `app.whatsapp`
-# بتستورد `app.marketing` اللي بيستورد الملف ده، فاستيرادنا ليها هيعمل
-# circular import من غير أي داعي.
+# كود الاتصال المصري من غير `+` عند تحويل رقم المتجر لـwa.me.
 EGYPT_DIALABLE_PREFIX = "20"
 
 PAYMENT_METHOD_LABELS = {
@@ -212,6 +209,13 @@ def build_whatsapp_message(
     lines.extend(["", "المنتجات:"])
     for item in items:
         lines.append(f"- {item['name']} × {item['quantity']} = {money(item['line_total'])} {settings.currency}")
+        if item.get("weight_name"):
+            weight_text = item["weight_name"]
+            if item.get("weight_grams"):
+                weight_text += f" ({item['weight_grams']} جرام)"
+            if item.get("weight_unit_price") is not None:
+                weight_text += f" — {money(item['weight_unit_price'])} {settings.currency}"
+            lines.append(f"  الوزن: {weight_text}")
         options = item.get("options") or []
         if options:
             opts = "، ".join(f"{name} (+{money(adj)})" for name, adj in options)

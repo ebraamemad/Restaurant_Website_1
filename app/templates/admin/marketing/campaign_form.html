@@ -171,22 +171,9 @@
           <span class="wo-title">🔔 إشعارات المتصفح</span>
           <span class="wo-desc">رسالة بتوصل للموبايل أو الجهاز حتى وهو مقفول — للعملاء اللي فعّلوا الإشعارات.</span>
         </label>
-        <label class="wizard-option" :class="{ selected: channel === 'whatsapp' }">
-          <input type="radio" name="channel" value="whatsapp" x-model="channel">
-          <span class="wo-check" aria-hidden="true">✓</span>
-          <span class="wo-title">💬 واتساب</span>
-          <span class="wo-desc">رسالة واتساب عبر المطعم — لازم واتساب يكون مربوط ومضبوط من «إعدادات واتساب» الأول.</span>
-        </label>
-        <label class="wizard-option" :class="{ selected: channel === 'both' }">
-          <input type="radio" name="channel" value="both" x-model="channel">
-          <span class="wo-check" aria-hidden="true">✓</span>
-          <span class="wo-title">📣 القناتين</span>
-          <span class="wo-desc">نفس الرسالة إشعار وواتساب مع بعض — أوسع وصول.</span>
-        </label>
       </div>
 
       <div class="alert alert-info mt-4" x-show="channel !== 'push'">
-        <span>💡 لو واتساب لسه ما اتربطش، هتلاقي تنبيه واضح وقت الإرسال، والحملة مش هتتبعت لحين الظبط من "إعدادات واتساب".</span>
       </div>
     </div>
 
@@ -308,8 +295,6 @@ function campaignWizard(opts) {
       return 'كل العملاء';
     },
     get channelSummary() {
-      if (this.channel === 'whatsapp') return 'واتساب';
-      if (this.channel === 'both') return 'إشعارات + واتساب';
       return 'إشعارات المتصفح';
     },
 

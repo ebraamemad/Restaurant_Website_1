@@ -54,7 +54,7 @@ from decimal import Decimal
 from typing import List, Optional
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session
 
 from app import push
 from app.models import (
@@ -63,7 +63,6 @@ from app.models import (
     Customer,
     Order,
     PushSubscription,
-    WhatsAppAttempt,
 )
 from app.segments import (
     AudienceParams,
@@ -89,13 +88,7 @@ STATUS_CANCELLED = "cancelled"
 STATUS_FAILED = "failed"
 
 CHANNEL_PUSH = "push"
-CHANNEL_WHATSAPP = "whatsapp"
-CHANNEL_BOTH = "both"
-
-#: القنوات اللي تقدر تتنفّذ **دلوقتي**. واتساب بقت منفّذة في
-#: Phase 5 — بس تنفيذها محتاج إعدادات: من غيرها الحملة بتتقفل
-#: بـ`ChannelNotReady` **قبل** ما تتحوّل لـ`sending`.
-EXECUTABLE_CHANNELS = frozenset({CHANNEL_PUSH, CHANNEL_WHATSAPP, CHANNEL_BOTH})
+EXECUTABLE_CHANNELS = frozenset({CHANNEL_PUSH})
 
 #: Campaign statuses اللي يقدر يتحوّل لـsending. `completed` و
 #: `cancelled` نهائيين — إعادة إرسال حملة اتلغت معناها الأدمن غيّر
@@ -198,7 +191,7 @@ def validate_audience_fields(audience_type: str, segment_key: Optional[str]) -> 
 
 
 def validate_channel(channel: str) -> None:
-    if channel not in {CHANNEL_PUSH, CHANNEL_WHATSAPP, CHANNEL_BOTH}:
+    if channel != CHANNEL_PUSH:
         raise CampaignError(f"قناة مش معروفة: {channel}")
 
 
@@ -484,8 +477,6 @@ def _recipient_rows_for(db: Session, campaign: Campaign, params: AudienceParams)
     اتصلّحت، أو double-click على «إرسال») ماينفعش تضيف سطر تاني
     لنفس الاشتراك. المرسل بيلفّ على `pending` بس، فالسطر الموجود
     خلاص (اتبعت أو فشل) مش هيتبعت تاني — مفيش إشعار مكرر للعميل.
-    نفس الحماية في `app.whatsapp.service.enqueue_recipients`؛ الفرق
-    إن الـpush بيفتكر في **الجهاز**، وواتساب في **الرقم**.
     """
     customer_ids = audience_customer_ids(
         db,
@@ -550,8 +541,6 @@ def _recipient_rows_for(db: Session, campaign: Campaign, params: AudienceParams)
                 subscription_id=sub.id,
                 customer_name=customer.name if customer else None,
                 customer_phone=customer.phone if customer else None,
-                # السطر ده للإشعار بس. نفس العميل في حملة `both`
-                # هيبقى ليه سطر تاني مستقل بيبدأ من `whatsapp`.
                 channel=CHANNEL_PUSH,
                 status="pending",
             )
@@ -602,8 +591,6 @@ def send_campaign(
     *,
     params: Optional[AudienceParams] = None,
     chunk_size: int = SEND_CHUNK_SIZE,
-    whatsapp_provider=None,
-    whatsapp_config=None,
 ) -> Campaign:
     """ينفّذ الحملة. **متزامن**، بيتقطع كل `chunk_size` رسالة.
 
@@ -620,26 +607,9 @@ def send_campaign(
     المعاينة. لو حد مرر `params` صراحة، بنستخدمه عشان نختبر حالة
     معيّنة بدون ما نعدّل في الداتابيز.
 
-    ## `whatsapp_provider` / `whatsapp_config`
+    ## القنوات
 
-    حقن للمزوّد والإعدادات — **للاختبارات بس**، عشان نختبر
-    الإرسال من غير Evolution حقيقي. من غيرهم بنقرأ من الـDB
-    والبيئة زي ما الأدمن ظبّط.
-
-    ## القنوات المستقلة
-
-    حملة `both` = **مرحلتين في نفس النداء**: إشعار، وبعدين
-    واتساب. كل قناة لها سطورها في `campaign_recipients` (عمود
-    `channel`)، ونتائجها بتتخمّد في عدّادات الحملة. لو قناة
-    فشلت، التانية **بتكمل** — مزوّد واتساب واقع مش معناه إن
-    إشعارات العميل ماتت.
-
-    ## ليه فحص جاهزية واتساب **قبل** `sending`
-
-    لو المزوّد مش مظبوط، الأدمن دوس إرسال، والحملة اتعلقت في
-    `sending` لحد ما حد يدخل يدوي ويظبطها. الفحص قبل تغيير
-    الحالة بيخلي الرفض مالوش أثر: الحملة فضلت `draft` والأدمن
-    شاف رسالة "ظبّط الإعدادات" ورجع للوحة.
+    الإرسال التلقائي المتاح هو Web Push فقط.
     """
     if campaign.status not in SENDABLE_FROM:
         raise CampaignError(
@@ -650,11 +620,6 @@ def send_campaign(
 
     base_params = params if params is not None else _params_for_campaign(campaign)
     channels = _channels_for(campaign.channel)
-
-    # فحص الجاهزية **قبل** `sending` — شوف الـdocstring.
-    whatsapp_service = None
-    if CHANNEL_WHATSAPP in channels:
-        whatsapp_service = _require_whatsapp_service(db, whatsapp_config)
 
     campaign.status = STATUS_SENDING
     campaign.started_at = _now_utc()
@@ -672,14 +637,7 @@ def send_campaign(
             if channel == CHANNEL_PUSH:
                 chunk = _run_push_channel(db, campaign, base_params, chunk_size)
             else:
-                chunk = _run_whatsapp_channel(
-                    db,
-                    campaign,
-                    base_params,
-                    whatsapp_service,
-                    provider=whatsapp_provider,
-                    config=whatsapp_config,
-                )
+                raise ChannelNotReady(f"قناة غير مدعومة: {channel}")
         except Exception:
             db.rollback()
             campaign = db.get(Campaign, campaign.id)
@@ -711,33 +669,8 @@ def send_campaign(
 
 
 def _channels_for(channel: str) -> List[str]:
-    """ترتيب التنفيذ. `push` الأول عمداً.
-
-    الإشعار أرخص وأسرع، فلو الحملة اتلغت في نصها يبقى العميل
-    وصله إشعار قبل ما يتعب نفسه في رسالة واتساب.
-    """
-    if channel == CHANNEL_BOTH:
-        return [CHANNEL_PUSH, CHANNEL_WHATSAPP]
-    return [channel]
-
-
-def _require_whatsapp_service(db: Session, config=None):
-    """يجهّز خدمة واتساب أو بيرمي `ChannelNotReady` برسالة مفهومة.
-
-    الاستيراد جوه الدالة مش عشان الدالة بطيئة — عشان
-    `app.whatsapp.service` بيستورد `app.marketing` (للـconstants)،
-    فالاستيراد وقت التحميل كان هيعمل دورة.
-    """
-    from app.whatsapp import base as wa_base
-    from app.whatsapp import service as wa_service
-
-    try:
-        if config is None:
-            config = wa_service.load_config(db)
-        config.assert_sendable()
-    except wa_base.WhatsAppConfigurationError as exc:
-        raise ChannelNotReady(f"إعدادات واتساب ناقصة: {exc}") from exc
-    return wa_service
+    """قنوات الإرسال المتاحة حاليًا."""
+    return [CHANNEL_PUSH] if channel == CHANNEL_PUSH else []
 
 
 @dataclass
@@ -784,8 +717,6 @@ def _run_push_channel(
 
     while True:
         # شريحة: هنلفّ على الـpending بس. اللي خلصناه اتغيّر حالته،
-        # فمش هيبان تاني. الفلتر على `channel` مهم: حملة `both`
-        # فيها سطور واتساب مستنية، دي مش بتاعة المرحلة دي.
         pending = db.execute(
             select(CampaignRecipient)
             .where(
@@ -850,43 +781,6 @@ def _run_push_channel(
             counters.cancelled = True
             break
 
-    return counters
-
-
-def _run_whatsapp_channel(
-    db: Session,
-    campaign: Campaign,
-    base_params: AudienceParams,
-    whatsapp_service,
-    *,
-    provider=None,
-    config=None,
-) -> _Counters:
-    """مرحلة واتساب. بترجّع العدّادات بتاعتها بس.
-
-    **الخدمة بتعمل `db.refresh` جوّاها**: الإلغاء لازم يشتغل زي
-    ما بيشتغل مع الـpush. الخدمة بترجّع `cancelled` لو الحالة
-    اتغيّرت في تاب تاني، والعدّادات اللي رجعت بتkon اللي اتنفّذ.
-    """
-    import asyncio
-
-    counters = _Counters()
-    summary = whatsapp_service.enqueue_recipients(db, campaign, base_params)
-    counters.invalid = summary.invalid
-    counters.skipped = summary.opted_out
-    if summary.queued == 0:
-        db.commit()
-        return counters
-
-    result = asyncio.run(
-        whatsapp_service.run_campaign(db, campaign, provider=provider, config=config)
-    )
-    counters.sent = result.sent
-    counters.failed = result.failed
-    counters.invalid += result.invalid
-    counters.skipped += result.skipped
-    counters.processed = counters.sent + counters.failed + counters.invalid + counters.skipped
-    counters.cancelled = result.cancelled
     return counters
 
 
@@ -1081,15 +975,7 @@ def recipient_breakdown(db: Session, campaign_id: int) -> dict[str, int]:
 def recipient_breakdown_by_channel(
     db: Session, campaign_id: int
 ) -> dict[str, dict[str, int]]:
-    """نفس العدّاد بس مقسوم على القنوات.
-
-    حملة `both` فيها سطر لكل قناة لنفس العميل. رقم واحد مخلوط
-    بيقول "20 رسالة اتبعتت" والأدمن مش عارف 12 دي إشعارات ولا
-    8 واتساب — والتقرير المضلّل ده أسوأ من تقرير ناقص.
-    """
-    from app.whatsapp import service as whatsapp_service
-
-    return whatsapp_service.counts_by_channel(db, campaign_id)
+    return {"push": recipient_breakdown(db, campaign_id)}
 
 
 def cancelled_recipients(db: Session, campaign: Campaign) -> int:
@@ -1113,33 +999,6 @@ def cancelled_recipients(db: Session, campaign: Campaign) -> int:
     )
 
 
-def recipient_attempts(db: Session, campaign_id: int, limit: int = 50):
-    """آخر محاولات واتساب للحملة، وسطر العميل بتاع كل واحدة.
-
-    **ليه دي مش `whatsapp_attempts` لوحدها**: السطر نفسه بيقول
-    "المحاولة التلاتة رجعت 429"، مش مين. الأدمن محتاج يربطها
-    بالعميل وبالقناة عشان يقرر: أعمل إعادة لكل الحملة، ولا أوقف
-    المزوّد، ولا العميل ده مش على واتساب أصلاً.
-
-    الأحدث أولاً + سقف — حملة 20 ألف عميل ممكن سجلّها 60 ألف سطر،
-    والصفحة دي تقرير مش تنزيل.
-
-    **اللي مش بيتعرض**: `WhatsAppAttempt.raw`. العمود ده رد المزوّد
-    المختصر وممكن يبان فيه اللي ما لهاش لازمة. سبب المحاولة
-    (`error`) متقصوص ومتنضّف في المزوّد وهو كفاية.
-    """
-    return (
-        db.execute(
-            select(WhatsAppAttempt)
-            .options(joinedload(WhatsAppAttempt.recipient))
-            .where(WhatsAppAttempt.campaign_id == campaign_id)
-            .order_by(WhatsAppAttempt.id.desc())
-            .limit(limit)
-        )
-        .scalars()
-        .unique()
-        .all()
-    )
 
 
 def failed_recipients(db: Session, campaign_id: int, limit: int = 50):

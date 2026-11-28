@@ -78,21 +78,9 @@ STATUS_LABELS = {
 }
 CHANNEL_LABELS = {
     marketing.CHANNEL_PUSH: "Push",
-    marketing.CHANNEL_WHATSAPP: "WhatsApp",
-    marketing.CHANNEL_BOTH: "Push + WhatsApp",
 }
-#: قيم `whatsapp_attempts.state` مع نصها.
-ATTEMPT_STATE_LABELS = {
-    "sent": "اتبعت",
-    "failed": "فشلت",
-    "skipped": "اتخطّت",
-}
-#: القنوات اللي تقدر تتنفذ **دلوقتي**. واتساب بقت منفّذة في Phase 5
-#: — بس تنفيذها محتاج إعدادات، والحملة بتتقفل لو ناقصة (`ChannelNotReady`).
 EXECUTABLE_CHANNELS = {
     marketing.CHANNEL_PUSH,
-    marketing.CHANNEL_WHATSAPP,
-    marketing.CHANNEL_BOTH,
 }
 AUDIENCE_LABELS = {
     "all": "كل العملاء",
@@ -461,12 +449,8 @@ def campaign_detail(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "الحملة مش موجودة")
     breakdown = marketing.recipient_breakdown(db, campaign_id)
     failures = marketing.failed_recipients(db, campaign_id)
-    # `both` فيها سطر لكل قناة، و`whatsapp` بس كمان: الأدمن يشوف
-    # أرقامها مفصولة عن الـpush بدل رقم مخلوط. حملة `push` ما تحتاجش.
     channel_counts = (
-        marketing.recipient_breakdown_by_channel(db, campaign_id)
-        if campaign.channel in (marketing.CHANNEL_BOTH, marketing.CHANNEL_WHATSAPP)
-        else {}
+        {"push": breakdown} if campaign.channel == marketing.CHANNEL_PUSH else {}
     )
     return templates.TemplateResponse(
         "admin/marketing/campaign_detail.html",
@@ -479,9 +463,6 @@ def campaign_detail(
             # زر الإيقاف بيسيب الباقي `pending`، فالعدد ده مش
             # حالة سطر — بيتحسب من حالة الحملة.
             "cancelled_count": marketing.cancelled_recipients(db, campaign),
-            # سجلّ المحاظات: سطر لكل محاولة واتساب.
-            "attempts": marketing.recipient_attempts(db, campaign_id),
-            "attempt_state_labels": ATTEMPT_STATE_LABELS,
             "error": request.query_params.get("error"),
         },
     )

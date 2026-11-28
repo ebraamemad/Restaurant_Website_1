@@ -148,3 +148,23 @@ class TestNormalisedPhoneIsPersisted:
         assert len(stored) == 4
         # كلهم اتخزنوا بنفس الشكل
         assert set(stored) == {DISPLAY}
+
+
+class TestWhatsAppHandoffAndIdempotency:
+    def test_repeated_idempotency_key_does_not_create_duplicate_order(
+        self, client: TestClient, db, menu
+    ) -> None:
+        from sqlalchemy import select
+
+        from app.models import Order
+
+        payload = _order_payload(SAMPLE, menu.id)
+        payload["idempotency_key"] = "repeatable-order-key-123456"
+
+        first = client.post("/orders", json=payload)
+        second = client.post("/orders", json=payload)
+
+        assert first.status_code == 200
+        assert second.status_code == 200
+        assert first.json()["order_id"] == second.json()["order_id"]
+        assert len(db.scalars(select(Order).where(Order.idempotency_key == payload["idempotency_key"])).all()) == 1

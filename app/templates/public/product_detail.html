@@ -1,7 +1,7 @@
 {% extends "public/base.html" %}
 {% block content %}
 
-<main x-data='productDetail({{ product|tojson|safe }}, {{ addons|tojson|safe }}, {{ option_groups|tojson|safe }})' x-cloak class="min-h-screen bg-transparent pb-24 sm:pb-8">
+<main x-data='productDetail({{ product|tojson|safe }}, {{ addons|tojson|safe }}, {{ option_groups|tojson|safe }}, {{ weight_options|tojson|safe }})' x-cloak class="min-h-screen bg-transparent pb-24 sm:pb-8">
   <section class="section mx-auto max-w-3xl px-3 py-4 sm:px-4 sm:py-8">
 
     <a href="/" class="touch-target mb-3 inline-flex items-center text-sm text-slate-500 hover:text-primary">
@@ -22,9 +22,34 @@
           <p class="mt-2 text-sm text-slate-600">{{ product.description }}</p>
         {% endif %}
         <div class="mt-4">
+          {% if product.selling_mode == 'weight' %}
+          <p class="text-2xl font-extrabold text-primary">السعر حسب اختيار الوزن</p>
+          {% else %}
           <p class="text-2xl font-extrabold text-primary">{% if product.base_price != "0.00" and product.base_price != "0" %}{{ product.base_price }} {{ settings.currency }}{% else %}السعر حسب الاختيار{% endif %}</p>
           {% if product.unit %}<span class="text-xs text-slate-500"> / {{ product.unit }}</span>{% endif %}
+          {% endif %}
         </div>
+      </div>
+    </div>
+
+    <!-- اختيارات الوزن الثابتة -->
+    <div class="mt-6 rounded-2xl bg-white p-4 shadow-sm sm:p-6" x-show="product.selling_mode === 'weight'">
+      <h2 class="mb-3 text-lg font-bold">اختيار الوزن</h2>
+      <div class="grid gap-2 sm:grid-cols-2">
+        <template x-for="weight in weightOptions" :key="weight.id">
+          <label class="flex cursor-pointer items-center justify-between rounded-lg border p-3 transition hover:border-primary"
+                 :class="selectedWeightId === weight.id ? 'border-primary bg-orange-50' : 'border-slate-200'">
+            <div class="flex items-center gap-2">
+              <input type="radio" name="weight-option" :value="weight.id"
+                     :checked="selectedWeightId === weight.id"
+                     @change="selectWeight(weight)" class="h-4 w-4 accent-primary">
+              <span class="font-semibold" x-text="weight.name"></span>
+            </div>
+            <span class="font-bold text-primary">
+              <span x-text="formatPrice(weight.price)"></span> {{ settings.currency }}
+            </span>
+          </label>
+        </template>
       </div>
     </div>
 

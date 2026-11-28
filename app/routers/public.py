@@ -170,6 +170,11 @@ def order_success(
             "request": request,
             "order_id": order.id,
             "tracking_url": build_tracking_url(token),
+            "whatsapp_url": build_whatsapp_url(
+                get_settings(db).whatsapp_number,
+                order.whatsapp_message,
+            ),
+            "whatsapp_message": order.whatsapp_message,
             "settings": get_settings(db),
         },
     )
@@ -372,6 +377,7 @@ def product_detail(request: Request, product_slug: str, db: Session = Depends(ge
             selectinload(Product.category),
             selectinload(Product.addons),
             selectinload(Product.options),
+            selectinload(Product.weight_options),
             selectinload(Product.option_groups).selectinload(ProductOptionGroup.options),
         )
     )
@@ -382,6 +388,20 @@ def product_detail(request: Request, product_slug: str, db: Session = Depends(ge
     )
     product_data = ProductDetailOut.model_validate(product).model_dump(mode="json")
     addon_data = [AddonOut.model_validate(a).model_dump(mode="json") for a in active_addons]
+    weight_options_data = [
+        {
+            "id": w.id,
+            "name": w.name,
+            "grams": w.grams,
+            "price": float(w.price),
+            "is_active": w.is_active,
+            "sort_order": w.sort_order,
+        }
+        for w in sorted(
+            (w for w in product.weight_options if w.is_active),
+            key=lambda w: (w.sort_order, w.name),
+        )
+    ]
 
     # مجموعات الخيارات المتاحة فقط، مع خياراتها المتاحة ومرتبة.
     option_groups_data = []
@@ -410,6 +430,7 @@ def product_detail(request: Request, product_slug: str, db: Session = Depends(ge
             "product": product_data,
             "addons": addon_data,
             "option_groups": option_groups_data,
+            "weight_options": weight_options_data,
         },
     )
 
@@ -605,6 +626,35 @@ def _safe_notify_admins(db: Session, order: Order) -> None:
 
 @router.post("/orders", response_model=OrderCreated)
 def create_order(payload: OrderCreate, db: Session = Depends(get_db)) -> OrderCreated:
+    if payload.idempotency_key:
+        existing = db.scalar(
+            select(Order).where(Order.idempotency_key == payload.idempotency_key)
+        )
+        if existing is not None:
+            restaurant_settings = get_settings(db)
+            message = existing.whatsapp_message or ""
+            return OrderCreated(
+                order_id=existing.id,
+                status=existing.status,
+                subtotal=existing.subtotal,
+                discount_amount=existing.discount_amount,
+                delivery_fee=existing.delivery_fee,
+                total=existing.total,
+                currency=restaurant_settings.currency,
+                branch_id=existing.branch_id,
+                channel=existing.channel,
+                whatsapp_url=(
+                    build_whatsapp_url(restaurant_settings.whatsapp_number, message)
+                    if existing.channel == OrderChannel.whatsapp.value
+                    else None
+                ),
+                tracking_token="",
+                tracking_url="",
+                payment_method_code=existing.payment_method_code,
+                payment_method_label=existing.payment_method_label,
+                payment_status=existing.payment_status,
+                delivery_fee_pending=existing.delivery_fee_pending,
+            )
     restaurant_settings = get_settings(db)
 
     # 0) ساعات استقبال الطلبات — عامة على مستوى المطعم كله. العميل
@@ -662,6 +712,7 @@ def create_order(payload: OrderCreate, db: Session = Depends(get_db)) -> OrderCr
     #    كده، الطلب القديم لازم يفضل يعرض اللي العميل شافه فعلاً، مش
     #    الحالة الحالية. من غير ده، تاريخ الفواتير بيتغير بأوامر لاحقة.
     order = Order(
+        idempotency_key=payload.idempotency_key,
         customer_name=payload.customer_name,
         customer_phone=payload.customer_phone,
         customer_address=address or "",
@@ -704,6 +755,11 @@ def create_order(payload: OrderCreate, db: Session = Depends(get_db)) -> OrderCr
             quantity=line.quantity,
             line_total=line.line_total,
             item_note=line.item_note,
+            weight_option_id=line.weight_option.id if line.weight_option else None,
+            weight_option_name_snapshot=line.weight_option.name if line.weight_option else None,
+            weight_grams_snapshot=line.weight_option.grams if line.weight_option else None,
+            weight_unit_price_snapshot=line.weight_option.price if line.weight_option else None,
+            weight_ordered_quantity_snapshot=line.quantity if line.weight_option else None,
         )
         for addon in line.addons:
             order_item.addons.append(
@@ -728,6 +784,9 @@ def create_order(payload: OrderCreate, db: Session = Depends(get_db)) -> OrderCr
                 "options": [(o.name, o.price_adjustment) for o in line.options],
                 "addons": [(a.name, a.price) for a in line.addons],
                 "note": line.item_note,
+                "weight_name": line.weight_option.name if line.weight_option else None,
+                "weight_grams": line.weight_option.grams if line.weight_option else None,
+                "weight_unit_price": line.weight_option.price if line.weight_option else None,
             }
         )
 

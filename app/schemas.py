@@ -168,6 +168,7 @@ class ProductForm(BaseModel):
     description: Optional[str] = Field(default=None, max_length=2000)
     base_price: Decimal = Field(ge=0, decimal_places=2)
     unit: str = Field(default="piece", min_length=1, max_length=40)
+    selling_mode: Literal["piece", "weight"] = "piece"
     sort_order: int = Field(default=0, ge=0)
     is_available: bool = True
     is_active: bool = True
@@ -198,6 +199,7 @@ class AddonForm(BaseModel):
 class CartItemIn(BaseModel):
     product_id: int = Field(gt=0)
     quantity: int = Field(ge=1, le=999)
+    weight_option_id: Optional[int] = Field(default=None, gt=0)
     option_id: Optional[int] = Field(default=None, gt=0)  #legacy: خيار واحد
     option_ids: List[int] = Field(default=[])
     addon_ids: List[int] = Field(default=[])
@@ -207,6 +209,7 @@ class CartItemIn(BaseModel):
 class OrderCreate(BaseModel):
     customer_name: str = Field(min_length=2, max_length=120)
     customer_phone: CustomerPhone
+    idempotency_key: Optional[str] = Field(default=None, min_length=16, max_length=128)
     # العنوان اختياري عشان طلبات الاستلام من المطعم مش محتاجة عنوان.
     customer_address: Optional[str] = Field(default=None, min_length=5, max_length=350)
     notes: Optional[str] = Field(default=None, max_length=1000)
@@ -458,6 +461,9 @@ class OrderPreviewItemOut(BaseModel):
     line_total: Decimal
     options: List[str] = []
     item_note: Optional[str] = None
+    weight_option_id: Optional[int] = None
+    weight_option_name: Optional[str] = None
+    weight_grams: Optional[int] = None
 
 
 class OrderPreviewOut(BaseModel):
@@ -483,6 +489,17 @@ class AddonOut(BaseModel):
     sort_order: int
 
 
+class ProductWeightOptionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    grams: int
+    price: Decimal
+    is_active: bool
+    sort_order: int
+
+
 class ProductDetailOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -491,6 +508,7 @@ class ProductDetailOut(BaseModel):
     slug: str
     base_price: Decimal
     unit: str
+    selling_mode: str = "piece"
     description: Optional[str]
     image_url: Optional[str]
     is_available: bool
@@ -501,6 +519,7 @@ class ProductDetailOut(BaseModel):
     options: List[ProductOptionOut] = []
     option_groups: List[OptionGroupOut] = []
     addons: List[AddonOut] = []
+    weight_options: List[ProductWeightOptionOut] = []
 
 
 class OrderItemAddonOut(BaseModel):
@@ -518,6 +537,7 @@ class ProductOut(BaseModel):
     slug: str
     base_price: Decimal
     unit: str
+    selling_mode: str = "piece"
     description: Optional[str]
     image_url: Optional[str]
     is_available: bool
@@ -691,6 +711,7 @@ class ReorderLine(BaseModel):
     quantity: int = Field(ge=1, le=999)
     option_ids: List[int] = Field(default_factory=list)
     addon_ids: List[int] = Field(default_factory=list)
+    weight_option_id: Optional[int] = Field(default=None, gt=0)
 
 
 class ReorderSkipped(BaseModel):
@@ -952,7 +973,7 @@ class CampaignCreateIn(BaseModel):
     message: str = Field(min_length=1, max_length=1000)
     audience_type: str = Field(pattern="^(all|segment|imported)$")
     segment_key: Optional[str] = Field(default=None, max_length=40)
-    channel: str = Field(default="push", pattern="^(push|whatsapp|both)$")
+    channel: str = Field(default="push", pattern="^push$")
     image_url: Optional[str] = Field(default=None, max_length=600)
     link_url: Optional[str] = Field(default=None, max_length=600)
     #: `null` = أرسل دلوقتي. تاريخ = جدولة.
@@ -1071,6 +1092,3 @@ class CampaignSummaryOut(BaseModel):
         if not self.total_recipients:
             return None
         return round(self.sent_count * 100 / self.total_recipients)
-
-
-

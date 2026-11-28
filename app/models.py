@@ -144,6 +144,9 @@ class Product(Base):
     description: Mapped[Optional[str]] = mapped_column(Text)
     base_price: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)  # صفر مسموح للمنتجات المسعرة بالخيارات
     unit: Mapped[str] = mapped_column(String(40), default="piece")
+    selling_mode: Mapped[str] = mapped_column(
+        String(10), nullable=False, default="piece", server_default="piece"
+    )
     image_url: Mapped[Optional[str]] = mapped_column(String(500))
     is_available: Mapped[bool] = mapped_column(Boolean, default=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -160,6 +163,43 @@ class Product(Base):
         back_populates="product", cascade="all, delete-orphan"
     )
     addons: Mapped[List["Addon"]] = relationship(back_populates="product", cascade="all, delete-orphan")
+    weight_options: Mapped[List["ProductWeightOption"]] = relationship(
+        back_populates="product", cascade="all, delete-orphan"
+    )
+
+
+class ProductWeightOption(Base):
+    __tablename__ = "product_weight_options"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    product_id: Mapped[int] = mapped_column(
+        ForeignKey("products.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    grams: Mapped[int] = mapped_column(Integer, nullable=False)
+    price: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+    product: Mapped["Product"] = relationship(back_populates="weight_options")
+
+    __table_args__ = (
+        CheckConstraint("grams > 0", name="ck_product_weight_options_grams"),
+        CheckConstraint("price >= 0", name="ck_product_weight_options_price"),
+        Index(
+            "ix_product_weight_options_product_active",
+            "product_id",
+            "is_active",
+            "sort_order",
+        ),
+    )
 
 
 class Addon(Base):
@@ -223,6 +263,9 @@ class Order(Base):
     __tablename__ = "orders"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    idempotency_key: Mapped[Optional[str]] = mapped_column(
+        String(128), unique=True, index=True
+    )
     customer_name: Mapped[str] = mapped_column(String(120))
     customer_phone: Mapped[str] = mapped_column(String(30))
     customer_address: Mapped[str] = mapped_column(String(350))
@@ -338,6 +381,13 @@ class OrderItem(Base):
     quantity: Mapped[int] = mapped_column(Integer)
     line_total: Mapped[Decimal] = mapped_column(Numeric(10, 2))
     item_note: Mapped[Optional[str]] = mapped_column(Text)  # ملاحظة خاصة بهذا السطر/المنتج
+    weight_option_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("product_weight_options.id", ondelete="SET NULL"), index=True
+    )
+    weight_option_name_snapshot: Mapped[Optional[str]] = mapped_column(String(120))
+    weight_grams_snapshot: Mapped[Optional[int]] = mapped_column(Integer)
+    weight_unit_price_snapshot: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 2))
+    weight_ordered_quantity_snapshot: Mapped[Optional[int]] = mapped_column(Integer)  # ملاحظة خاصة بهذا السطر/المنتج
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     order: Mapped[Order] = relationship(back_populates="items")
@@ -668,9 +718,7 @@ class Campaign(Base):
     audience_params: Mapped[dict] = mapped_column(
         JSON, nullable=False, default=dict, server_default="{}"
     )
-    # `push` | `whatsapp` | `both`. التنفيذ في Phase 5. تسجيل القناة
-    # في الحملة بحد ذاته مش معناه إن الرسالة اتبعتت — العكس كمان:
-    # `channel='whatsapp'` مش دليل على الإرسال.
+    # القناة المتاحة للإرسال التلقائي هي push فقط.
     channel: Mapped[str] = mapped_column(
         String(20), nullable=False, default="push", server_default="push", index=True
     )
@@ -706,7 +754,7 @@ class Campaign(Base):
     )
 
     __table_args__ = (
-        CheckConstraint("channel IN ('push', 'whatsapp', 'both')", name="ck_campaigns_channel"),
+        CheckConstraint("channel IN ('push')", name="ck_campaigns_channel"),
         CheckConstraint(
             "status IN ('draft', 'scheduled', 'sending', 'completed', "
             "'partially_completed', 'cancelled', 'failed')",
@@ -740,18 +788,9 @@ class CampaignRecipient(Base):
       مرتين، سطرين. ده صح: جهازين = رسالتين على devices تانية.
     - تقرير "did not deliver" بيحتاج سطر لكل جهاز.
 
-    ## `channel` على السطر — ليه التكرار مقصود
+    ## `channel` على السطر
 
-        حملة `both` = **سطرين لكل عميل**: واحد `push` وواحد `whatsapp`.
-        البديل (عمود `push_status` و`whatsapp_status` على سطر واحد)
-        بيسبّب قاع في النظام: كل المسارات بتتفرّع على القناة،
-        والعدّادات بتتضاعف، وسؤال "متى نعتبر السطر خلص؟" بيتكرر
-        لكل قناة. السطر بيمثّل **(حملة، عميل، قناة)** بوحدها،
-        ومعاها `status` واحد معناه واحد، والتقرير بيجمّع حسب
-        القناة بتجميع بسيط بدل ما يحسب أعمدة مقترنة.
-
-        تكرار العميل في الحالة دي مقصود: نفس الشخص بيتبعتله إشعار
-        على الموبايل ورسالة واتساب — وده معنى `both`.
+        المركز يدعم Push فقط حاليًا، لذلك قناة السطر هي `push`.
 
     ## `status='skipped'` موجود ليش
 
@@ -777,7 +816,7 @@ class CampaignRecipient(Base):
     # لقطة من وقت الحساب، عشان التقرير يبقى مقروء من غير ما نعمل join.
     customer_name: Mapped[Optional[str]] = mapped_column(String(120))
     customer_phone: Mapped[Optional[str]] = mapped_column(String(30))
-    # القناة اللي السطر ده ليها: `push` | `whatsapp`.
+    # القناة المتاحة للحملة: push فقط.
     channel: Mapped[str] = mapped_column(
         String(20), nullable=False, default="push", server_default="push", index=True
     )
@@ -789,25 +828,6 @@ class CampaignRecipient(Base):
     error: Mapped[Optional[str]] = mapped_column(String(300))
     # كود ردة المزوّد (201/410/500)، لو رجع.
     response_code: Mapped[Optional[int]] = mapped_column(Integer)
-    # --- طابور واتساب --------------------------------------------
-    #
-    # `attempts` + `next_attempt_at` هما **الطابور نفسه**: مفيش جدول
-    # jobs تاني. سطر `pending` وعنده `next_attempt_at` = مستني دوره.
-    # سبب إن جدول تاني كان هيبقى مصدر حقيقة تاني للحالة، واللي
-    # بيحصل مع جدولين هو بالظبط اللي بنحاول نتجنبه.
-    #
-    # `next_attempt_at` بيتقدّم بعد كل فشل مؤقت. `NULL` = مستني
-    # أول محاولة فوراً.
-    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
-    next_attempt_at: Mapped[Optional[datetime]] = mapped_column(
-        DateTime(timezone=True), index=True
-    )
-    # اسم المزوّد اللي actuاها الرسالة، و`provider_message_id` بتاعه.
-    # بنخزّنهم **على السطر** مش بس في سجل المحاولات عشان التقرير
-    # يقدر يجيبهم من غير join على جدول تالت.
-    provider: Mapped[Optional[str]] = mapped_column(String(30))
-    provider_message_id: Mapped[Optional[str]] = mapped_column(String(120))
-    provider_status: Mapped[Optional[str]] = mapped_column(String(60))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -815,158 +835,15 @@ class CampaignRecipient(Base):
 
     campaign: Mapped[Campaign] = relationship(back_populates="recipients")
     customer: Mapped[Optional["Customer"]] = relationship(back_populates="campaigns")
-    attempts_log: Mapped[List["WhatsAppAttempt"]] = relationship(
-        back_populates="recipient", cascade="all, delete-orphan"
-    )
 
     __table_args__ = (
         CheckConstraint(
             "status IN ('pending', 'sent', 'failed', 'skipped', 'invalid')",
             name="ck_campaign_recipients_status",
         ),
-        CheckConstraint(
-            "channel IN ('push', 'whatsapp')",
-            name="ck_campaign_recipients_channel",
-        ),
+        CheckConstraint("channel IN ('push')", name="ck_campaign_recipients_channel"),
         Index("ix_campaign_recipients_campaign_status", "campaign_id", "status"),
-        # استعلام الـworker بالظبط: سطور واتساب مستنية دورها مرتّبة.
-        # الفهرس المركّب هو اللي بيخلّي ده scan مش sort.
-        Index(
-            "ix_campaign_recipients_queue",
-            "channel",
-            "status",
-            "next_attempt_at",
-            postgresql_where=text("channel = 'whatsapp' AND status = 'pending'"),
-        ),
     )
-
-
-class WhatsAppAttempt(Base):
-    """محاولة إرسال واحدة — سجل لكل نداء مزوّد، ناجح كان أو فاشل.
-
-    ## ليه سجل مستقل عن `CampaignRecipient`
-
-        السطر بيقول **النتيجة الأخيرة**. ده مش كفاية للتفتيش: لما
-    رسالة فشلت 3 مرات وبعدين نجحت، "ليه اتأخرت؟" مش مبين من
-    `attempts=3`. كل محاولة هنا صف، فالسبب بيتفحص فعلاً.
-
-    والأهم: **الردود الخام بتتنضّف قبل ما تتخزّن**
-    (`redact()`)، بس الحماية الحقيقية إن العمود ده
-    `String(600)` محدود — ما فيش أثر ضخم في الداتابيز لو المزوّد
-    رجّع صفحة HTML كاملة.
-
-    **مش بنخزّن نص الرسالة.** لا الـbody ولا المفتاح. السطر بيقول
-    "هل نجح الإرسال؟" من غير ما نخلّي سجل المحاولات قناة تسريب
-    لبيانات العملاء.
-    """
-
-    __tablename__ = "whatsapp_attempts"
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    recipient_id: Mapped[int] = mapped_column(
-        ForeignKey("campaign_recipients.id", ondelete="CASCADE"), index=True
-    )
-    campaign_id: Mapped[int] = mapped_column(
-        ForeignKey("campaigns.id", ondelete="CASCADE"), index=True
-    )
-    # رقم المحاولة (1-based) — بيترجم لـ`CampaignRecipient.attempts`.
-    attempt_number: Mapped[int] = mapped_column(Integer, nullable=False)
-    provider: Mapped[str] = mapped_column(String(30), nullable=False)
-    # `sent` | `failed` | `skipped` — نفس قيم `SendState`.
-    state: Mapped[str] = mapped_column(String(20), nullable=False)
-    provider_status: Mapped[Optional[str]] = mapped_column(String(60))
-    provider_message_id: Mapped[Optional[str]] = mapped_column(String(120))
-    http_status: Mapped[Optional[int]] = mapped_column(Integer)
-    # السبب المختصر — **بعد التنضيف**. معروض للأدمن.
-    error: Mapped[Optional[str]] = mapped_column(String(300))
-    # رد المزوّد المختصر بعد التنضيف، للمعاينة.
-    raw: Mapped[Optional[str]] = mapped_column(String(600))
-    duration_ms: Mapped[Optional[int]] = mapped_column(Integer)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=func.now()
-    )
-
-    recipient: Mapped[CampaignRecipient] = relationship(back_populates="attempts_log")
-
-    __table_args__ = (
-        CheckConstraint(
-            "state IN ('sent', 'failed', 'skipped')",
-            name="ck_whatsapp_attempts_state",
-        ),
-        Index("ix_whatsapp_attempts_recipient", "recipient_id", "attempt_number"),
-    )
-
-
-class WhatsAppConfigRow(Base):
-    """إعدادات واتساب القابلة للتعديل من اللوحة — **سطر واحد**.
-
-    ## ليه سطر واحد
-
-        مفيش مفهوم "أكتر من إعدادات" هنا — فيه instance واحدة. لو الجدول
-    تاني فجأة، ده معناه إما multi-tenant أو multi-instance، وكل
-    واحد فيهم تغيير في التصميم (والأمان). لحد ما ده يحصل، جدول
-    من سطر واحد أبسط بكتير من جدول مع فلاتر.
-
-    ## مفيش `api_key` هنا — وده مقصود
-
-    السر في `.env` بس (`EVOLUTION_API_KEY`). لو حطّيناه هنا كان
-    في `admin SELECT *` وbackup بياخدوا السر. **مفيش عمود
-    مفتاح خالص في الجدول ده**، و`load_config` بيقرا السر من
-    `app.config.settings` بس.
-
-    اللي الجدول بيخزّنه: إعدادات **غير حسّاسة** — تشغيل، فاصل،
-    دفعة، محاولات، ورابط المزوّد واسم الـinstance (الأدمن لازم
-    يعدّلهم من غير SSH).
-
-    القناة Master (`settings.whatsapp_enabled`) مش هنا عن قصد:
-    تشغيل المزوّد كله تغيير في السيرفر، مش زرار في اللوحة. لو
-    تقدر تشغّل المزوّد بزرار، فأي حد يعمل login يقدر يبعت
-    رسايل لعملائك.
-    """
-
-    __tablename__ = "whatsapp_config"
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    # القناة مقفولة افتراضياً. **double gate**: لازم `enabled` في
-    # الجدول **و** `WHATSAPP_ENABLED` في البيئة. الاتنين مقفولين
-    # افتراضياً.
-    enabled: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, server_default=_BOOL_FALSE
-    )
-    # الإرسال المسموح. منفصل عن `enabled` عشان تقدر تفحص الاتصال
-    # وتختبر رسالة من غير ما تفتح قناة على كل العملاء.
-    sending_enabled: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, server_default=_BOOL_FALSE
-    )
-    # رابط المزوّد واسم الـinstance — بيتoverride الـenvironment لو
-    # اتكتبوا هنا. بيتفحصوا بـ`validate_base_url` قبل أي اتصال.
-    base_url: Mapped[Optional[str]] = mapped_column(String(300))
-    instance: Mapped[Optional[str]] = mapped_column(String(120))
-    # --- إيقاع الإرسال --------------------------------------------
-    #
-    # `message_interval_ms` = الفاصل بين رسالتين. **مش ضمان** إن
-    # المزوّد مش هيحظر — مفيش فاصلة بتضمن ده. ده بس بيقلّل
-    # الضغط وبيحترم `429`.
-    message_interval_ms: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=1000, server_default="1000"
-    )
-    # حجم الدفعة: عدد الرسايل قبل commit. الدفعة الكبيرة = تأخير
-    # commit = الإلغاء بيتأخر.
-    batch_size: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=20, server_default="20"
-    )
-    # محاولات **إضافية** بعد الأولى (0 = محاولة واحدة وخلاص).
-    # بتطبق على `whatsapp_attempts`، مش على `CampaignRecipient`.
-    max_retries: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=2, server_default="2"
-    )
-    updated_by_admin_id: Mapped[Optional[int]] = mapped_column(
-        ForeignKey("admins.id", ondelete="SET NULL"), index=True
-    )
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
-    )
-
 
 
 class ProductOptionGroup(Base):
@@ -1317,4 +1194,3 @@ class OrderPushSubscription(Base):
 
     order: Mapped["Order"] = relationship(back_populates="push_links")
     subscription: Mapped["PushSubscription"] = relationship(back_populates="order_links")
-

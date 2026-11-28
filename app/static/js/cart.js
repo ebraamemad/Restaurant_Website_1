@@ -14,16 +14,23 @@ const Cart = {
   },
   // نفس المنتج + نفس الخيارات + نفس الإضافات + نفس الملاحظة = نفس السطر.
   // اختلاف أي حاجة فيهم = سطر منفصل.
-  lineId(productId, optionIds = [], addonIds = [], note = "") {
+  lineId(productId, optionIds = [], addonIds = [], note = "", weightOptionId = null) {
     const opt = [...optionIds].sort((a, b) => a - b).join(".");
     const add = [...addonIds].sort((a, b) => a - b).join(".");
-    return [productId, opt, add, note || ""].join("-");
+    return [productId, weightOptionId || "", opt, add, note || ""].join("-");
   },
   add(item) {
     const items = this.read();
     const optionIds = (item.optionIds || []).map(Number);
     const addonIds = (item.addonIds || []).map(Number);
-    const id = this.lineId(item.id, optionIds, addonIds, item.item_note);
+    const weightOptionId = item.weightOptionId ? Number(item.weightOptionId) : null;
+    const id = this.lineId(
+      item.id,
+      optionIds,
+      addonIds,
+      item.item_note,
+      weightOptionId
+    );
     const found = items.find((i) => i.lineId === id);
     if (found) {
       found.quantity = Math.min(999, found.quantity + item.quantity);
@@ -39,6 +46,10 @@ const Cart = {
         addons: item.addons || [],
         addonIds,
         item_note: item.item_note || "",
+        weightOptionId,
+        weightOptionName: item.weightOptionName || null,
+        weightGrams: item.weightGrams ? Number(item.weightGrams) : null,
+        weightPrice: item.weightPrice ? Number(item.weightPrice) : null,
       });
     }
     this.write(items);
@@ -73,6 +84,13 @@ const Cart = {
           id: product.id,
           name: product.name,
           base_price: product.base_price,
+          weightOptionId: line.weight_option_id || null,
+          weightOptionName: (product.weight_options || [])
+            .find((w) => w.id === line.weight_option_id)?.name || null,
+          weightGrams: (product.weight_options || [])
+            .find((w) => w.id === line.weight_option_id)?.grams || null,
+          weightPrice: (product.weight_options || [])
+            .find((w) => w.id === line.weight_option_id)?.price || null,
           quantity: line.quantity,
           options: this.namedOptions(product, optionIds),
           optionIds,
@@ -310,10 +328,16 @@ function storeCart() {
     // Phase 2: توكن طلب العميل الحالي — بيتحط بعد `submitOrder` بنجاح
     // عشان نوديه على صفحة التتبّع.
     trackingToken: null,
+    idempotencyKey: null,
 
     load() {
       this.items = Cart.read();
       this.savedAddresses = AddressStore.read();
+      if (!this.idempotencyKey) {
+        this.idempotencyKey =
+          globalThis.crypto?.randomUUID?.() ||
+          `order-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      }
       this.loadCheckout();
     },
     persist() {
@@ -399,6 +423,7 @@ function storeCart() {
       return this.items.map((i) => ({
         product_id: i.id,
         quantity: i.quantity,
+        weight_option_id: i.weightOptionId || null,
         option_ids: (i.optionIds || []).map(Number),
         addon_ids: (i.addonIds || []).map(Number),
         item_note: i.item_note || null,
@@ -493,7 +518,7 @@ function storeCart() {
 
     // سعر الوحدة = سعر المنتج + الإضافات + الخيارات (للعرض فقط — الـBackend بيعيد التحقق)
     unitPrice(item) {
-      const base = Number(item.price ?? item.base_price ?? 0);
+      const base = Number(item.weightPrice ?? item.price ?? item.base_price ?? 0);
       const addons = (item.addons || []).reduce(
         (sum, a) => sum + Number(a.price || 0),
         0
@@ -535,7 +560,13 @@ function storeCart() {
       const qty = Math.floor(Number(product.quantity || 1)) || 1;
       const optionIds = (product.optionIds || []).map(Number);
       const addonIds = (product.addonIds || []).map(Number);
-      const id = Cart.lineId(product.id, optionIds, addonIds, product.item_note);
+      const id = Cart.lineId(
+        product.id,
+        optionIds,
+        addonIds,
+        product.item_note,
+        product.weightOptionId || null
+      );
       const found = this.items.find((i) => i.lineId === id);
       if (found) {
         found.quantity = Math.min(999, found.quantity + qty);
@@ -551,6 +582,10 @@ function storeCart() {
           addons: product.addons || [],
           addonIds,
           item_note: product.item_note || "",
+          weightOptionId: product.weightOptionId || null,
+          weightOptionName: product.weightOptionName || null,
+          weightGrams: product.weightGrams || null,
+          weightPrice: product.weightPrice || null,
         });
       }
       this.persist();
@@ -639,6 +674,7 @@ function storeCart() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
+            idempotency_key: this.idempotencyKey,
             customer_name: this.customer.name,
             customer_phone: this.customer.phone,
             customer_address: this.isPickup() ? null : this.customer.address.trim(),
@@ -682,10 +718,8 @@ function storeCart() {
           rememberOrderToken(data.tracking_token, data.order_id);
         }
         if (this.orderChannel === "whatsapp" && data.whatsapp_url) {
-          // طلب `whatsapp`: العميل بيبعت رسالة جاهزة للمطعم. الطلب متحفظ
-          // في الداتابيز فعلاً والتوكن في المتصفح، فالطلب بيظهر في
-          // `/orders/history` والصفحة دي بتفتحه لوحدها.
-          window.location.href = data.whatsapp_url;
+          // الطلب اتحفظ؛ صفحة النجاح تشرح أن إرسال الواتساب بيدوي.
+          window.location.href = `/order/success?token=${encodeURIComponent(data.tracking_token)}`;
         } else {
           // طلب `system`: بنوديه على صفحة التتبّع على طول. `/order/success`
           // كان بيقبل رقم الطلب في الـquery، وده كان بيخلّي أي حد يفتح
@@ -702,11 +736,14 @@ function storeCart() {
 }
 
 // ===== صفحة تفاصيل المنتج (Alpine) =====
-function productDetail(product, addons, optionGroups) {
+function productDetail(product, addons, optionGroups, weightOptions) {
   return {
     product,
     addons,
     optionGroups: optionGroups || [],
+    weightOptions: (weightOptions || []).filter((w) => w.is_active),
+    selectedWeightId: null,
+    selectedWeight: null,
     groupSelections: {}, // groupId -> [optionId, ...]
     selectedAddons: [],
     quantity: 1,
@@ -715,6 +752,17 @@ function productDetail(product, addons, optionGroups) {
 
     init() {
       for (const g of this.optionGroups) this.groupSelections[g.id] = [];
+      if (this.product.selling_mode === "weight" && this.weightOptions.length) {
+        const defaultWeight = this.weightOptions[0];
+        this.selectedWeightId = defaultWeight.id;
+        this.selectedWeight = defaultWeight;
+      }
+    },
+
+    selectWeight(weight) {
+      this.selectedWeightId = weight.id;
+      this.selectedWeight = weight;
+      this.error = "";
     },
 
     formatPrice(value) {
@@ -776,10 +824,10 @@ function productDetail(product, addons, optionGroups) {
       );
     },
     totalPrice() {
-      return (
-        (Number(this.product.base_price || 0) + this.addonTotal() + this.optionsTotal()) *
-        this.quantity
-      );
+      const base = this.product.selling_mode === "weight"
+        ? Number(this.selectedWeight?.price || 0)
+        : Number(this.product.base_price || 0);
+      return (base + this.addonTotal() + this.optionsTotal()) * this.quantity;
     },
     inc() {
       this.quantity = Math.min(999, this.quantity + 1);
@@ -806,6 +854,10 @@ function productDetail(product, addons, optionGroups) {
 
     addToCart() {
       if (!this.validateSelections()) return;
+      if (this.product.selling_mode === "weight" && !this.selectedWeight) {
+        this.error = "من فضلك اختر وزنًا للمنتج";
+        return;
+      }
       const chosenOptions = this.chosenOptions().map((o) => ({
         id: o.id,
         name: o.name,
@@ -820,6 +872,18 @@ function productDetail(product, addons, optionGroups) {
         id: this.product.id,
         name: this.product.name,
         base_price: Number(this.product.base_price),
+        weightOptionId: this.product.selling_mode === "weight"
+          ? this.selectedWeight.id
+          : null,
+        weightOptionName: this.product.selling_mode === "weight"
+          ? this.selectedWeight.name
+          : null,
+        weightGrams: this.product.selling_mode === "weight"
+          ? Number(this.selectedWeight.grams)
+          : null,
+        weightPrice: this.product.selling_mode === "weight"
+          ? Number(this.selectedWeight.price)
+          : null,
         quantity: this.quantity,
         options: chosenOptions,
         optionIds: chosenOptions.map((o) => o.id),

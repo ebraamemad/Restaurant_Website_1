@@ -217,7 +217,7 @@
                     class="touch-target flex cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl border p-3 text-center transition"
                     :class="orderChannel === 'whatsapp' ? 'border-primary bg-primary/5' : 'border-slate-200 hover:border-primary/40'">
                     <input type="radio" name="order-channel" value="whatsapp" x-model="orderChannel" class="sr-only">
-                    <span class="text-sm font-bold">إرسال عبر واتساب</span>
+                    <span class="text-sm font-bold">تسجيل الطلب وفتح واتساب</span>
                     <span class="text-[11px] text-slate-400">هنحوّلك لواتساب ونتأكد</span>
                 </label>
             </div>
@@ -227,7 +227,7 @@
             :disabled="items.length===0||loading"
             class="touch-target flex w-full items-center justify-center gap-2 rounded-xl bg-primary py-4 font-bold text-white transition hover:bg-secondary disabled:opacity-50 active:scale-[0.98]">
             <span x-show="loading" class="inline-block h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white"></span>
-            <span x-text="loading ? 'جاري الإرسال...' : (orderChannel === 'whatsapp' ? 'إرسال الطلب عبر واتساب' : 'تأكيد الطلب')"></span>
+            <span x-text="loading ? 'جاري تسجيل الطلب...' : (orderChannel === 'whatsapp' ? 'تسجيل وفتح واتساب' : 'تأكيد الطلب')"></span>
         </button>
         <p class="text-center text-red-500" x-text="error"></p>
 
