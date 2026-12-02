@@ -31,9 +31,9 @@ uvicorn app.main:app --reload
 يُحفظ PostgreSQL في volume دائم، وملفات الرفع في volume منفصل.
 
 ```bash
-docker compose up -d db
-docker compose build web
-docker compose run --rm --no-deps web python -m alembic upgrade head
+docker compose build web migrate uploads_permissions
+docker compose up -d db uploads_permissions
+docker compose --profile maintenance run --rm migrate
 docker compose run --rm --no-deps web python -m app.seed_admin
 docker compose up -d web
 ```
@@ -44,6 +44,9 @@ Compose لا ينشر المنفذ على المضيف. للوصول من الم
 `web:8000` عبر شبكته الداخلية.
 
 ## النشر على Hostinger VPS باستخدام Coolify
+
+الدليل التنفيذي المحدّث، بما يشمل الإعداد من الصفر والنسخ الاحتياطي والاستعادة،
+موجود في [HOSTINGER_DEPLOYMENT.md](./HOSTINGER_DEPLOYMENT.md).
 
 هذه الخطوات تجهّز النشر ولا تستبدل النسخ الاحتياطي أو خطة التراجع. لا تنفّذ
 migration قبل أخذ نسخة احتياطية ومراجعة migration المعلّقة على قاعدة الهدف.

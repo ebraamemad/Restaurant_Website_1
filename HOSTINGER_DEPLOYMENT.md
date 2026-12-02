@@ -1,0 +1,338 @@
+# Hostinger VPS + Coolify Deployment Runbook
+
+This runbook deploys the application with a new, empty PostgreSQL database.
+It does not migrate local development data. The application image does not run
+Alembic or `seed_admin` during startup.
+
+## 1. Prepare the Hostinger VPS
+
+1. Create a VPS with Ubuntu 24.04 LTS and record its public IPv4 address.
+2. Connect using the SSH account supplied by Hostinger. Apply OS updates:
+
+   ```bash
+   sudo apt update
+   sudo apt full-upgrade -y
+   sudo apt install -y ca-certificates curl git
+   ```
+
+3. If enabling UFW, allow the actual SSH port before enabling the firewall, then
+   allow HTTP and HTTPS:
+
+   ```bash
+   sudo ufw allow OpenSSH
+   sudo ufw allow 80/tcp
+   sudo ufw allow 443/tcp
+   sudo ufw enable
+   sudo ufw status
+   ```
+
+   Do not open PostgreSQL port 5432 to the public internet.
+4. Install Coolify using the current instructions at
+   [Coolify Installation](https://coolify.io/docs/installation). Use the
+   installation command published by Coolify for the selected release; do not
+   copy an old installer command from an unrelated guide. Coolify manages the
+   Docker prerequisites and reverse proxy.
+
+## 2. DNS and Coolify project
+
+1. In the domain DNS control panel, create an `A` record for the chosen hostname
+   pointing to the VPS IPv4 address. If using `www`, create the corresponding
+   `CNAME` or `A` record as appropriate for the DNS provider.
+2. In Coolify, create a Project and Production Environment.
+3. Add the Git repository as a **Docker Compose** resource:
+   - Base directory: repository root.
+   - Compose file: `compose.yaml`.
+   - Build method: Docker Compose, not a standalone Dockerfile application.
+4. Keep this Compose project/resource identity stable. The named volumes
+   `postgres_data` and `restaurant_uploads` are persistent, but Compose scopes
+   their actual Docker volume names to the project. Changing the project name
+   can point the deployment at new, empty volumes.
+
+## 3. Coolify environment variables
+
+Set these in the resource's Environment Variables. Do not commit production
+values to Git or put them in the image.
+
+| Variable | Required in Coolify? | Value / purpose |
+|---|---:|---|
+| `POSTGRES_DB` | Yes | New database name, for example `restaurant`. PostgreSQL's container entrypoint creates it when its data volume is empty. |
+| `POSTGRES_USER` | Yes | New PostgreSQL role name. |
+| `POSTGRES_PASSWORD` | Yes | Strong, unique password. Use URL-safe characters (hexadecimal is suitable), because Compose embeds it into `DATABASE_URL`. |
+| `APP_SECRET_KEY` | Yes | At least 32 random bytes encoded as hex. Generate with `python -c "import secrets; print(secrets.token_hex(32))"` on a trusted machine. |
+| `ADMIN_USERNAME` | Yes | Initial administrator username passed to `seed_admin`. |
+| `ADMIN_PASSWORD` | Yes | Initial administrator password; production rejects the default and requires at least 8 characters. Use a longer generated password. |
+| `TRUSTED_HOSTS` | Yes | Comma-separated public hostnames, e.g. `shop.example.com,www.shop.example.com`; no scheme or path, and no `*`. |
+| `FORWARDED_ALLOW_IPS` | Yes | The exact Coolify proxy IP or trusted proxy network in CIDR notation. Uvicorn reads this variable to decide which forwarded headers to trust. Determine the real proxy source/network from this Coolify installation; do not guess and do not use `*` unless every request is guaranteed to come through a trusted proxy. |
+| `APP_NAME` | No | Display name used by application settings; Compose default is `Restaurant`. |
+| `COOKIE_SAMESITE` | No | Cookie SameSite policy; default is `lax`. |
+| `LOG_LEVEL` | No | Logging level; default is `INFO`. |
+| `LOG_FORMAT` | No | Default is `json` for production logs. |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | No | Admin access-token lifetime; default is `1440` minutes. |
+| `ADMIN_LOGIN_MAX_ATTEMPTS` | No | Per username/IP failed-login threshold; default `5`. |
+| `ADMIN_LOGIN_MAX_ATTEMPTS_PER_IP` | No | Failed-login threshold per IP; default `20`. |
+| `ADMIN_LOGIN_WINDOW_MINUTES` | No | Login-failure window; default `15`. |
+| `ADMIN_LOGIN_MAX_ROWS_PER_KEY` | No | Login-attempt cleanup bound; default `50`. |
+| `RATE_LIMIT_MAX_REQUESTS` | No | Per-route in-memory production request limit; default `200` per fixed window. |
+| `VAPID_SUBJECT` | No | Web Push contact URI, preferably `mailto:you@example.com`; default `mailto:owner@example.com`. |
+| `VAPID_PRIVATE_KEY` | No | Secret Web Push VAPID private key. Leave blank to disable Web Push. Store only in Coolify. |
+| `VAPID_PUBLIC_KEY` | No | Matching Web Push public key. Leave blank when Push is disabled. |
+| `PUSH_SEND_TIMEOUT_SECONDS` | No | Push request timeout; default `10`. |
+| `PUSH_ALLOWED_ENDPOINT_HOSTS` | No | Push provider hostname allowlist; Compose supplies the application's default allowlist. Change only when the actual provider requires it. |
+
+Compose sets `APP_ENV=production`, `COOKIE_SECURE=true`, and
+`ALLOW_INSECURE_COOKIES_IN_PRODUCTION=false`; do not override these for the
+public deployment. It builds the application's `DATABASE_URL` internally as:
+
+```text
+postgresql+psycopg://<POSTGRES_USER>:<POSTGRES_PASSWORD>@db:5432/<POSTGRES_DB>
+```
+
+Thus `db` is the Compose service hostname and `5432` is PostgreSQL's internal
+port. Do not set `DATABASE_URL` separately in Coolify for this Compose file.
+The app's `Settings` requires it, and Compose injects the constructed value into
+both `web` and the one-off `migrate` service.
+
+`DATABASE_URL` in `.env.example` is only for direct local development.
+`TEST_DATABASE_URL` is test-only; never set it in Coolify. `WEB_PORT` is not
+used by the production Compose file. The code has no SMTP/email settings or
+CORS configuration; no such values need to be supplied.
+
+## 4. Build and initialize a new empty database
+
+The Compose stack contains:
+
+- `db`: PostgreSQL 17 with persistent volume
+  `postgres_data:/var/lib/postgresql/data`; it has no published host port.
+- `uploads_permissions`: one-shot volume ownership setup for UID/GID `10001`.
+  This helper runs as root only to set volume ownership; the application itself
+  runs as the non-root `app` user.
+- `web`: FastAPI served by one Uvicorn process on `0.0.0.0:8000`. Compose uses
+  `expose`, not `ports`, so the service is available to Coolify's internal
+  proxy, not directly on the VPS public interface.
+- `migrate`: a manual-only Compose profile named `maintenance`. Normal
+  `docker compose up` and container restarts do not start it.
+
+The exact commands below are for the directory containing this repository's
+`compose.yaml`, with the same Coolify-provided environment values available to
+Compose. In Coolify, use the Compose project's server-side working directory
+and its environment; do not run them from a separate clone with different
+credentials.
+
+Build the images, start only PostgreSQL and the uploads volume preparation,
+then run the explicit migration job:
+
+```bash
+docker compose build web migrate uploads_permissions
+docker compose up -d db uploads_permissions
+docker compose --profile maintenance run --rm migrate
+```
+
+`migrate` runs `python -m alembic upgrade head`. The online Alembic environment
+obtains a PostgreSQL advisory lock, so concurrent migration commands from this
+project serialize. Do not start a second release/migration process manually.
+Check the result and the single repository head:
+
+```bash
+docker compose --profile maintenance run --rm migrate python -m alembic current
+docker compose --profile maintenance run --rm migrate python -m alembic heads
+```
+
+The repository currently has one Alembic head, `e9f3b7a1c2d4`. `upgrade head`
+is safe to repeat once the database is already at head; Alembic reports no
+pending operations. Schema creation is by migrations only; the app does not
+call `Base.metadata.create_all()`.
+
+Create the initial admin and default restaurant settings only after migrations:
+
+```bash
+docker compose run --rm --no-deps web python -m app.seed_admin
+```
+
+Then start the web service:
+
+```bash
+docker compose up -d web
+docker compose ps
+docker compose logs --tail=100 web db
+```
+
+If using Coolify's UI instead of invoking Compose on the VPS, perform the same
+sequence through its server-side Compose operations/terminal: bring up `db`,
+run the `migrate` profile once, run `seed_admin` once, then start `web`. Do not
+attach the public domain while `/ready` is unhealthy. The app health check uses
+`/ready`, which returns 503 until PostgreSQL is reachable and Alembic is at the
+image's migration head. `/health` is a liveness endpoint and does not test the
+database.
+
+`seed_admin` checks for the configured username and only inserts it when
+missing. Running it again does not update an existing password. There is no
+password-change route or CLI in the repository. To change it safely, use the
+Coolify terminal for the `web` container and enter this Python script; it
+prompts for the password rather than placing it in shell history or process
+arguments:
+
+```bash
+python - <<'PY'
+from getpass import getpass
+from sqlalchemy import select
+from app.database import SessionLocal
+from app.models import Admin
+from app.security import hash_password
+
+username = input("Admin username: ")
+password = getpass("New password: ")
+confirmation = getpass("Confirm new password: ")
+if len(password) < 12 or password != confirmation:
+    raise SystemExit("Password must be at least 12 characters and both entries must match.")
+
+with SessionLocal() as db:
+    admin = db.scalar(select(Admin).where(Admin.username == username))
+    if admin is None:
+        raise SystemExit("Admin username was not found.")
+    admin.password_hash = hash_password(password)
+    db.commit()
+print("Admin password updated.")
+PY
+```
+
+## 5. Domain, HTTPS, and forwarded headers
+
+1. In Coolify, add the domain to the `web` service and set its internal target
+   port to `8000`. Do not publish a `ports:` mapping for `web` or `db`.
+2. Point DNS to the VPS and wait for DNS propagation.
+3. Use Coolify's integrated reverse proxy/TLS handling and verify the
+   certificate. Keep `COOKIE_SECURE=true`; admin cookies are secure-only.
+4. Configure `TRUSTED_HOSTS` to include each hostname used by customers and
+   administrators. `app/main.py` additionally permits `localhost` and
+   `127.0.0.1` for container-local checks.
+5. Set `FORWARDED_ALLOW_IPS` to the actual Coolify proxy source/network.
+   Uvicorn's proxy middleware uses it to accept `X-Forwarded-For` and
+   `X-Forwarded-Proto`; trusting the wrong source can break client-IP rate
+   limiting or trust spoofed headers. The application and API are same-origin,
+   so do not add an open CORS policy.
+
+## 6. Persistent data and backups
+
+Do not use `docker compose down -v`, delete Coolify volumes, or change the
+Compose project identity unless intentionally discarding the database and
+uploads. A container/image recreation preserves the named volumes. The
+PostgreSQL volume itself is not a backup.
+
+For a consistent database-and-upload backup, schedule a short maintenance
+window and stop application writes:
+
+```bash
+mkdir -p backups
+chmod 700 backups
+BACKUP_STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+docker compose stop web
+docker compose exec -T db sh -c 'pg_dump -Fc -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > "backups/restaurant-${BACKUP_STAMP}.dump"
+docker compose run --rm --no-deps uploads_permissions python -c 'import pathlib,sys,tarfile; root=pathlib.Path("/app/app/uploads"); archive=tarfile.open(fileobj=sys.stdout.buffer, mode="w|gz"); [archive.add(path, arcname=path.name) for path in root.iterdir()]; archive.close()' > "backups/uploads-${BACKUP_STAMP}.tar.gz"
+sha256sum backups/*
+docker compose start web
+```
+
+Run these commands from the Compose project directory on the VPS. The shell
+redirections save the files on the VPS host, outside the containers and named
+volumes. The helper container mounts the same uploads volume, so it can archive
+files while the web process is stopped. Transfer both archives and their
+checksums to storage **outside the VPS** (for example, an encrypted
+administrator workstation or managed object storage):
+
+```bash
+scp backups/restaurant-YYYYMMDDTHHMMSSZ.dump backups/uploads-YYYYMMDDTHHMMSSZ.tar.gz user@BACKUP_HOST:/secure/restaurant/
+```
+
+Replace the example filenames, account, and backup host with the actual values.
+Do not store the only copy on the VPS. Periodically verify the database archive
+with `pg_restore --list` and test both restores on a separate, disposable
+environment.
+
+### Restore
+
+1. Put the verified database and uploads archives on the VPS and compare their
+   checksums.
+2. Stop `web` and confirm the exact PostgreSQL target before restoring.
+3. Prefer a new, separate recovery database, leaving the current database
+   untouched. Choose a unique database name, create it inside the private
+   PostgreSQL service, and restore into that empty database:
+
+   ```bash
+   docker compose exec db sh -c 'createdb -U "$POSTGRES_USER" restaurant_recovery'
+   docker compose exec -T db sh -c 'pg_restore --exit-on-error --no-owner --no-acl -U "$POSTGRES_USER" -d restaurant_recovery' < backups/restaurant-YYYYMMDDTHHMMSSZ.dump
+   ```
+
+   Replace `restaurant_recovery` with a unique, approved name. This restore
+   expects that database to be empty. Validate its revision and data before
+   changing Coolify's `POSTGRES_DB` to the recovery name and redeploying the app;
+   the existing PostgreSQL volume is retained, and the original database remains
+   available for investigation. Do not use `pg_restore --clean` without an
+   approved target and a backup of its current contents.
+4. Restore the uploads archive into the persistent volume using the root-only
+   helper service, while `web` remains stopped:
+
+   ```bash
+   docker compose run --rm --no-deps -T -i uploads_permissions python -c 'import os,pathlib,sys,tarfile; root=pathlib.Path("/app/app/uploads"); root.mkdir(parents=True,exist_ok=True); archive=tarfile.open(fileobj=sys.stdin.buffer,mode="r|gz"); archive.extractall(root,filter="data"); archive.close(); [os.chown(path,10001,10001) for path in root.rglob("*")]; os.chown(root,10001,10001)' < backups/uploads-YYYYMMDDTHHMMSSZ.tar.gz
+   ```
+
+5. Verify the database revision, sample rows, and uploaded files before starting
+   `web`. Start the service and check `/ready`, `/`, and representative image
+   URLs.
+
+Database and uploads backups should be from the same maintenance window so
+product image references and file contents remain consistent.
+
+## 7. Updates and rollback
+
+For each application update:
+
+1. Review the release diff and pending Alembic migration source. Check whether
+   it is backward-compatible and whether it drops data; take and verify an
+   off-VPS backup before proceeding.
+2. Build the new image, stop `web` for a single-instance maintenance window,
+   and run the one-off `migrate` profile with the new image:
+
+   ```bash
+   docker compose build web migrate
+   docker compose stop web
+   docker compose --profile maintenance run --rm migrate
+   docker compose up -d web
+   docker compose ps
+   docker compose logs --tail=100 web
+   ```
+
+3. Confirm `/ready` returns `{"status":"ready"}` and test login, products,
+   ordering, and image uploads. Do not run deployment and migration commands
+   concurrently.
+4. If the new app fails but the old schema is compatible, redeploy the previous
+   image. Do not assume every migration can be downgraded: some historical
+   migrations remove data and their downgrade is not a data restore.
+5. If the schema is not compatible or data was changed/lost, stop writes and
+   restore both matching pre-update backups to a verified recovery target.
+   Keep the failed release and logs for investigation; do not delete volumes.
+
+## 8. Go-live verification
+
+- `docker compose ps` shows PostgreSQL healthy and `web` healthy.
+- `https://<domain>/health` returns HTTP 200.
+- `https://<domain>/ready` returns HTTP 200 only after the database is at the
+  current Alembic head.
+- The home page, `/admin/login`, product pages, `/api/products`,
+  `/api/categories`, `/manifest.json`, `/sw.js`, and static icons load over
+  HTTPS.
+- Log in using the initial Admin account, then change its password using the
+  secure procedure above.
+- Upload a test product image, confirm its `/uploads/...` URL works, restart
+  `web`, and confirm both the image and database record remain.
+- Confirm no public listener exposes PostgreSQL or port 8000 directly; Coolify
+  should route the public domain to `web:8000`.
+- Confirm an off-VPS database-and-uploads backup exists and its restore has
+  been tested outside production.
+
+## Scope and unverified items
+
+This repository configuration has not been deployed to Hostinger. A Docker
+image build, `docker compose config`, Coolify UI configuration, DNS, TLS
+issuance, and VPS backup/restore were not executable/verified in the local
+development environment. Validate these in a non-production staging resource
+before opening the production domain.
