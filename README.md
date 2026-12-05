@@ -51,16 +51,17 @@ Compose لا ينشر المنفذ على المضيف. للوصول من الم
 هذه الخطوات تجهّز النشر ولا تستبدل النسخ الاحتياطي أو خطة التراجع. لا تنفّذ
 migration قبل أخذ نسخة احتياطية ومراجعة migration المعلّقة على قاعدة الهدف.
 
-1. أضف المستودع إلى Coolify كـ **Docker Compose**، واجعل Base Directory جذر
-   المستودع وCompose file `compose.yaml`.
+1. في Coolify 4.7.10 أضف المستودع `ebraamemad/Restaurant_Website_1` كـ
+   **Docker Compose**، واختر branch `v2-development`، وBase Directory جذر
+   المستودع وDocker Compose Location `compose.yaml`.
 2. أضف متغيرات الإنتاج في إعدادات Coolify (لا ترفع `.env` ولا تضع الأسرار في
    Git أو Docker image). المطلوب:
    - `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`.
    - `APP_SECRET_KEY`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`.
    - `TRUSTED_HOSTS` بقائمة أسماء النطاقات المسموحة مفصولة بفواصل، مثل
      `orders.example.com,www.orders.example.com`.
-   - `FORWARDED_ALLOW_IPS` بعنوان/نطاق proxy موثوق من إعداد Coolify الفعلي؛ لا
-     تستخدم `*` إلا إذا كان التطبيق غير مكشوف إلا عبر proxy موثوق على شبكة خاصة.
+   - `FORWARDED_ALLOW_IPS` بعنوان IP/CIDR فعلي للـproxy على الشبكة المشتركة مع
+     التطبيق. لا تستخدم `*` أو تخمّن العنوان؛ طريقة التحقق موضحة في دليل النشر.
    - `APP_NAME` اختياري؛ و`VAPID_SUBJECT`, `VAPID_PRIVATE_KEY`,
      `VAPID_PUBLIC_KEY` اختيارية إذا أُريد تفعيل Web Push.
    - `LOG_LEVEL`, `LOG_FORMAT`, إعدادات `ADMIN_LOGIN_*`,
@@ -79,13 +80,12 @@ migration قبل أخذ نسخة احتياطية ومراجعة migration ال�
    بدء المجموعة ولا تحذف الملفات. لا تحذف هذه volumes عند إعادة النشر. احتفظ
    بنسخ PostgreSQL خارج VPS أيضًا؛ الـvolume ليس نسخة احتياطية.
 5. قبل تشغيل إصدار جديد، ابنِ image الإصدار وخذ نسخة احتياطية، ثم نفّذ migration
-   كخطوة منفصلة واحدة باستخدام نفس image ومتغيرات الإصدار وقاعدة البيانات. في
-   Compose على الخادم، بعد توفر image وتشغيل خدمة `db`:
+   كخطوة منفصلة واحدة باستخدام image الإصدار ومتغيرات Coolify نفسها وقاعدة
+   البيانات. بعد توفر image وتشغيل خدمة `db`:
 
    ```bash
-   docker compose run --rm --no-deps web python -m alembic current
-   docker compose run --rm --no-deps web python -m alembic upgrade head
-   docker compose run --rm --no-deps web python -m alembic current
+   docker compose --profile maintenance run --rm migrate
+   docker compose --profile maintenance run --rm migrate python -m alembic current
    ```
 
    Alembic يستخدم PostgreSQL advisory lock لمنع تشغيل migrations متزامنة من

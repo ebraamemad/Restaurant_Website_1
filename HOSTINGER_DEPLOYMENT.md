@@ -33,20 +33,31 @@ Alembic or `seed_admin` during startup.
    copy an old installer command from an unrelated guide. Coolify manages the
    Docker prerequisites and reverse proxy.
 
-## 2. DNS and Coolify project
+## 2. DNS and Coolify 4.7.10 project
 
 1. In the domain DNS control panel, create an `A` record for the chosen hostname
    pointing to the VPS IPv4 address. If using `www`, create the corresponding
    `CNAME` or `A` record as appropriate for the DNS provider.
 2. In Coolify, create a Project and Production Environment.
-3. Add the Git repository as a **Docker Compose** resource:
-   - Base directory: repository root.
-   - Compose file: `compose.yaml`.
-   - Build method: Docker Compose, not a standalone Dockerfile application.
+3. Add a Git repository resource and select Docker Compose:
+   - Repository: `ebraamemad/Restaurant_Website_1`.
+   - Branch: `v2-development`.
+   - Build strategy: `Compose`.
+   - Base Directory: repository root (`/`).
+   - Docker Compose Location: `compose.yaml`.
+   - Add the public domain to service `web` with target port `8000`.
 4. Keep this Compose project/resource identity stable. The named volumes
    `postgres_data` and `restaurant_uploads` are persistent, but Compose scopes
    their actual Docker volume names to the project. Changing the project name
    can point the deployment at new, empty volumes.
+
+Coolify's Docker Compose resource reads Compose variable references and exposes
+required `${NAME:?message}` values as required environment entries; `${NAME:-x}`
+values have defaults. After loading or reloading the Compose definition, review
+the resource's Environment Variables and ensure all required entries below are
+present. Do not upload `.env.example` as production secrets. See Coolify's
+[Docker Compose guide](https://coolify.io/docs/applications/builds/docker-compose)
+and [Environment Variables guide](https://coolify.io/docs/applications/configuration/environment-variables).
 
 ## 3. Coolify environment variables
 
@@ -61,8 +72,8 @@ values to Git or put them in the image.
 | `APP_SECRET_KEY` | Yes | At least 32 random bytes encoded as hex. Generate with `python -c "import secrets; print(secrets.token_hex(32))"` on a trusted machine. |
 | `ADMIN_USERNAME` | Yes | Initial administrator username passed to `seed_admin`. |
 | `ADMIN_PASSWORD` | Yes | Initial administrator password; production rejects the default and requires at least 8 characters. Use a longer generated password. |
-| `TRUSTED_HOSTS` | Yes | Comma-separated public hostnames, e.g. `shop.example.com,www.shop.example.com`; no scheme or path, and no `*`. |
-| `FORWARDED_ALLOW_IPS` | Yes | The exact Coolify proxy IP or trusted proxy network in CIDR notation. Uvicorn reads this variable to decide which forwarded headers to trust. Determine the real proxy source/network from this Coolify installation; do not guess and do not use `*` unless every request is guaranteed to come through a trusted proxy. |
+| `TRUSTED_HOSTS` | Yes | The exact public hostname(s), comma-separated, e.g. `shop.example.com,www.shop.example.com`. Do not include scheme, path, port, or `*`. Replace the examples with the actual domain; the domain was not provided for this setup. |
+| `FORWARDED_ALLOW_IPS` | Yes | Exact proxy source IP or narrow CIDR on the Docker network shared with `web`. Determine it on this VPS as described below; never guess and never use `*`. |
 | `APP_NAME` | No | Display name used by application settings; Compose default is `Restaurant`. |
 | `COOKIE_SAMESITE` | No | Cookie SameSite policy; default is `lax`. |
 | `LOG_LEVEL` | No | Logging level; default is `INFO`. |
@@ -81,7 +92,10 @@ values to Git or put them in the image.
 
 Compose sets `APP_ENV=production`, `COOKIE_SECURE=true`, and
 `ALLOW_INSECURE_COOKIES_IN_PRODUCTION=false`; do not override these for the
-public deployment. It builds the application's `DATABASE_URL` internally as:
+public deployment. It listens internally on `8000`; `WEB_PORT` is not read by
+Compose or the application and should not be configured. In `.env.example`,
+`APP_ENV=development` and `COOKIE_SECURE=false` are local-development values
+only. Compose builds the application's `DATABASE_URL` internally as:
 
 ```text
 postgresql+psycopg://<POSTGRES_USER>:<POSTGRES_PASSWORD>@db:5432/<POSTGRES_DB>
@@ -93,9 +107,36 @@ The app's `Settings` requires it, and Compose injects the constructed value into
 both `web` and the one-off `migrate` service.
 
 `DATABASE_URL` in `.env.example` is only for direct local development.
-`TEST_DATABASE_URL` is test-only; never set it in Coolify. `WEB_PORT` is not
-used by the production Compose file. The code has no SMTP/email settings or
-CORS configuration; no such values need to be supplied.
+`TEST_DATABASE_URL` is test-only; never set it in Coolify. The code has no
+SMTP/email settings or CORS configuration; no such values need to be supplied.
+
+### Set `FORWARDED_ALLOW_IPS` without trusting arbitrary senders
+
+Uvicorn reads `FORWARDED_ALLOW_IPS` directly. Its parser supports exact IPs and
+CIDR networks. Do not use `*`, the VPS public IP, or an assumed Docker subnet:
+the trusted value must be the source address from which Coolify's reverse proxy
+actually connects to `web`.
+
+After Coolify creates the resource/network, SSH to the VPS and inspect the
+running containers and their attached networks:
+
+```bash
+docker ps --format 'table {{.Names}}\t{{.Networks}}'
+docker inspect --format '{{range $name,$net := .NetworkSettings.Networks}}{{printf "%s %s\n" $name $net.IPAddress}}{{end}}' <proxy-container>
+docker inspect --format '{{range $name,$net := .NetworkSettings.Networks}}{{printf "%s %s\n" $name $net.IPAddress}}{{end}}' <web-container>
+```
+
+Identify the proxy's address on the same network that it uses to reach `web`.
+Prefer that single IPv4 address with `/32` (or IPv6 `/128`) in Coolify's
+`FORWARDED_ALLOW_IPS`. If the proxy address changes after a proxy recreation,
+inspect and update the value before relying on forwarded client IPs again.
+Never widen to an entire network unless its membership is controlled and every
+member is trusted to set forwarded headers. The project has no known public
+domain or running Coolify network to inspect locally, so the actual values
+cannot be prefilled here. If the proxy IP cannot be determined until the first
+resource starts, use `127.0.0.1` temporarily (this trusts no external proxy),
+keep the public domain unattached, inspect both containers, replace it with the
+verified proxy address, and redeploy before opening the site.
 
 ## 4. Build and initialize a new empty database
 
@@ -110,22 +151,40 @@ The Compose stack contains:
   `expose`, not `ports`, so the service is available to Coolify's internal
   proxy, not directly on the VPS public interface.
 - `migrate`: a manual-only Compose profile named `maintenance`. Normal
-  `docker compose up` and container restarts do not start it.
+  `docker compose up` and container restarts do not start it. It has
+  `restart: "no"` so a failed one-off migration is not restarted or hidden.
 
-The exact commands below are for the directory containing this repository's
-`compose.yaml`, with the same Coolify-provided environment values available to
-Compose. In Coolify, use the Compose project's server-side working directory
-and its environment; do not run them from a separate clone with different
-credentials.
+The application does not run Alembic at startup. `/ready` returns 503 when
+PostgreSQL is unavailable, the `alembic_version` table does not exist, or the
+database revisions do not exactly match the image's Alembic head. The existing
+Compose healthcheck uses `/ready`, so web does not report healthy before
+migrations complete.
 
-Build the images, start only PostgreSQL and the uploads volume preparation,
-then run the explicit migration job:
+This project does not depend on a generic Coolify pre-deployment command. Use
+the explicit one-off Compose service below. If you choose to invoke it from a
+pre-deployment hook, verify that Coolify 4.7.10 runs the hook in the Compose
+project directory with the release's image, service network, and resolved
+runtime environment. The command must invoke the Compose service, not just
+`python -m alembic upgrade head` in an unrelated hook container.
+
+For the first deployment, build the images, start only PostgreSQL and the
+uploads volume preparation, run the migration job, seed the administrator,
+then start `web`:
 
 ```bash
 docker compose build web migrate uploads_permissions
 docker compose up -d db uploads_permissions
 docker compose --profile maintenance run --rm migrate
+docker compose run --rm --no-deps web python -m app.seed_admin
+docker compose up -d web
 ```
+
+Use the Compose project working directory and the same Coolify environment for
+each command; do not run them from an unrelated clone or with different
+credentials. This keeps PostgreSQL's `db` service DNS and the persistent
+volumes consistent. Coolify may initially start `web` as part of a first full
+deployment; it remains unready (503) until the one-off migration succeeds.
+Prefer completing the sequence above before adding the public domain.
 
 `migrate` runs `python -m alembic upgrade head`. The online Alembic environment
 obtains a PostgreSQL advisory lock, so concurrent migration commands from this
@@ -142,13 +201,7 @@ is safe to repeat once the database is already at head; Alembic reports no
 pending operations. Schema creation is by migrations only; the app does not
 call `Base.metadata.create_all()`.
 
-Create the initial admin and default restaurant settings only after migrations:
-
-```bash
-docker compose run --rm --no-deps web python -m app.seed_admin
-```
-
-Then start the web service:
+After migration and seeding, start and verify the service:
 
 ```bash
 docker compose up -d web
@@ -156,13 +209,14 @@ docker compose ps
 docker compose logs --tail=100 web db
 ```
 
-If using Coolify's UI instead of invoking Compose on the VPS, perform the same
-sequence through its server-side Compose operations/terminal: bring up `db`,
-run the `migrate` profile once, run `seed_admin` once, then start `web`. Do not
-attach the public domain while `/ready` is unhealthy. The app health check uses
-`/ready`, which returns 503 until PostgreSQL is reachable and Alembic is at the
-image's migration head. `/health` is a liveness endpoint and does not test the
-database.
+Use Coolify's server-side Compose terminal/operations for the same sequence if
+available. Otherwise, SSH to the VPS and run it from Coolify's actual Compose
+project directory with the resource's resolved variables; do not copy the
+Compose file to an unrelated project. Do not rely on a generic pre-deployment
+command field for the migration unless its execution context is confirmed to
+have the Compose project, service DNS, and Coolify environment. Do not attach
+the public domain while `/ready` is unhealthy. `/health` is liveness only and
+does not check PostgreSQL or migration state.
 
 `seed_admin` checks for the configured username and only inserts it when
 missing. Running it again does not update an existing password. There is no

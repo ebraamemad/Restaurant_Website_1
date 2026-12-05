@@ -78,6 +78,7 @@ services:
 
   migrate:
     profiles: ["maintenance"]
+    restart: "no"
     build:
       context: .
       dockerfile: Dockerfile
