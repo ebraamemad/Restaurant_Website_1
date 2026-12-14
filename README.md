@@ -27,15 +27,14 @@ uvicorn app.main:app --reload
 ## التشغيل باستخدام Docker
 
 في التطوير المحلي، انسخ `.env.example` إلى `.env` واضبط بيانات PostgreSQL والأسرار.
-لا يحتوي Docker image على `.env` ولا يشغّل migrations أو ينشئ حساب Admin تلقائيًا.
+لا يحتوي Docker image على `.env` ولا يشغّل migrations داخل عملية التطبيق، ولا
+ينشئ حساب Admin تلقائيًا. خدمة `migrate` المنفصلة تُشغّل Alembic كـone-shot job
+ويعتمد عليها `web`؛ لذلك لا يبدأ التطبيق إذا فشل الترحيل.
 يُحفظ PostgreSQL في volume دائم، وملفات الرفع في volume منفصل.
 
 ```bash
-docker compose build web migrate uploads_permissions
-docker compose up -d db uploads_permissions
-docker compose --profile maintenance run --rm migrate
+docker compose up --build -d
 docker compose run --rm --no-deps web python -m app.seed_admin
-docker compose up -d web
 ```
 
 Compose لا ينشر المنفذ على المضيف. للوصول من المتصفح محليًا، أضف ربطًا مؤقتًا
@@ -79,18 +78,18 @@ migration قبل أخذ نسخة احتياطية ومراجعة migration ال�
    خدمة `uploads_permissions` تهيئ ملكية volume الرفع للمستخدم غير root عند
    بدء المجموعة ولا تحذف الملفات. لا تحذف هذه volumes عند إعادة النشر. احتفظ
    بنسخ PostgreSQL خارج VPS أيضًا؛ الـvolume ليس نسخة احتياطية.
-5. قبل تشغيل إصدار جديد، ابنِ image الإصدار وخذ نسخة احتياطية، ثم نفّذ migration
-   كخطوة منفصلة واحدة باستخدام image الإصدار ومتغيرات Coolify نفسها وقاعدة
-   البيانات. بعد توفر image وتشغيل خدمة `db`:
+5. قبل تشغيل إصدار جديد، راجع migration وخذ نسخة احتياطية. Compose يشغّل خدمة
+   `migrate` المنفصلة كـone-shot job قبل `web`؛ لا يشغّل التطبيق Alembic بنفسه.
+   في التشغيل اليدوي المرحلي، بعد توفر image وتشغيل `db`:
 
    ```bash
-   docker compose --profile maintenance run --rm migrate
-   docker compose --profile maintenance run --rm migrate python -m alembic current
+   docker compose up --build migrate
+   docker compose run --rm --no-deps migrate python -m alembic current
    ```
 
    Alembic يستخدم PostgreSQL advisory lock لمنع تشغيل migrations متزامنة من
-   هذا المشروع. لا تشغّل الأمر يدويًا بالتوازي مع أي release/deploy آخر. بعد
-   نجاح الترحيل، شغّل/حدّث خدمة `web`. عند أول نشر فقط، أنشئ حساب الإدارة
+   هذا المشروع. لا تشغّل الأمر يدويًا بالتوازي مع أي release/deploy آخر. فشل
+   مهمة `migrate` يمنع Compose من بدء `web`. عند أول نشر فقط، أنشئ حساب الإدارة
    وإعدادات المطعم بعد migration وقبل فتح الموقع:
 
    ```bash

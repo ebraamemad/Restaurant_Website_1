@@ -23,18 +23,19 @@ def test_compose_keeps_postgres_private_and_persistent() -> None:
     assert "uploads_permissions:" in compose
     assert "chown -R 10001:10001 /app/app/uploads" in compose
     assert "service_completed_successfully" in compose
+    assert "migrate:" in compose
     assert "DATABASE_URL:" in compose
     assert "RATE_LIMIT_MAX_REQUESTS:" in compose
-    assert 'profiles: ["maintenance"]' in compose
     assert 'command: ["python", "-m", "alembic", "upgrade", "head"]' in compose
     assert "TRUSTED_HOSTS: ${TRUSTED_HOSTS:?Set TRUSTED_HOSTS}" in compose
     assert "FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:?Set FORWARDED_ALLOW_IPS}" in compose
+    assert "migrate:\n        condition: service_completed_successfully" in compose
     assert 'command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]' in compose
     assert "ports:" not in compose
 
     migrate_service = compose.split("  migrate:\n", 1)[1].split("\nvolumes:\n", 1)[0]
     assert 'restart: "no"' in migrate_service
-    assert "maintenance" in migrate_service
+    assert "profiles:" not in migrate_service
 
 
 def test_dockerignore_excludes_secrets_and_development_files() -> None:

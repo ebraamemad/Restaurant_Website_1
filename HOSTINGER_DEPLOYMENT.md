@@ -150,9 +150,9 @@ The Compose stack contains:
 - `web`: FastAPI served by one Uvicorn process on `0.0.0.0:8000`. Compose uses
   `expose`, not `ports`, so the service is available to Coolify's internal
   proxy, not directly on the VPS public interface.
-- `migrate`: a manual-only Compose profile named `maintenance`. Normal
-  `docker compose up` and container restarts do not start it. It has
-  `restart: "no"` so a failed one-off migration is not restarted or hidden.
+- `migrate`: a separate one-shot service. `web` depends on it completing
+  successfully, and it has `restart: "no"` so it is not a permanent worker.
+  Compose's normal deployment order runs this job before starting `web`.
 
 The application does not run Alembic at startup. `/ready` returns 503 when
 PostgreSQL is unavailable, the `alembic_version` table does not exist, or the
@@ -160,21 +160,19 @@ database revisions do not exactly match the image's Alembic head. The existing
 Compose healthcheck uses `/ready`, so web does not report healthy before
 migrations complete.
 
-This project does not depend on a generic Coolify pre-deployment command. Use
-the explicit one-off Compose service below. If you choose to invoke it from a
-pre-deployment hook, verify that Coolify 4.7.10 runs the hook in the Compose
-project directory with the release's image, service network, and resolved
-runtime environment. The command must invoke the Compose service, not just
-`python -m alembic upgrade head` in an unrelated hook container.
+This project does not require Coolify's generic pre-deployment command. Leave
+that field empty: Compose itself runs the `migrate` dependency and does not
+start `web` unless it exits successfully. Do not add a second migration hook,
+which could race or execute twice. For an explicit staged migration before
+starting web, run the separate Compose service as below.
 
 For the first deployment, build the images, start only PostgreSQL and the
 uploads volume preparation, run the migration job, seed the administrator,
 then start `web`:
 
 ```bash
-docker compose build web migrate uploads_permissions
 docker compose up -d db uploads_permissions
-docker compose --profile maintenance run --rm migrate
+docker compose up --build migrate
 docker compose run --rm --no-deps web python -m app.seed_admin
 docker compose up -d web
 ```
@@ -182,9 +180,10 @@ docker compose up -d web
 Use the Compose project working directory and the same Coolify environment for
 each command; do not run them from an unrelated clone or with different
 credentials. This keeps PostgreSQL's `db` service DNS and the persistent
-volumes consistent. Coolify may initially start `web` as part of a first full
-deployment; it remains unready (503) until the one-off migration succeeds.
-Prefer completing the sequence above before adding the public domain.
+volumes consistent. A normal full Compose deployment also enforces this
+ordering: if `migrate` exits unsuccessfully, `web` is not started and the
+deployment must be treated as failed. Add the public domain only after the
+initial migration, admin setup, and `/ready` check succeed.
 
 `migrate` runs `python -m alembic upgrade head`. The online Alembic environment
 obtains a PostgreSQL advisory lock, so concurrent migration commands from this
@@ -192,8 +191,8 @@ project serialize. Do not start a second release/migration process manually.
 Check the result and the single repository head:
 
 ```bash
-docker compose --profile maintenance run --rm migrate python -m alembic current
-docker compose --profile maintenance run --rm migrate python -m alembic heads
+docker compose run --rm --no-deps migrate python -m alembic current
+docker compose run --rm --no-deps migrate python -m alembic heads
 ```
 
 The repository currently has one Alembic head, `e9f3b7a1c2d4`. `upgrade head`
@@ -212,11 +211,11 @@ docker compose logs --tail=100 web db
 Use Coolify's server-side Compose terminal/operations for the same sequence if
 available. Otherwise, SSH to the VPS and run it from Coolify's actual Compose
 project directory with the resource's resolved variables; do not copy the
-Compose file to an unrelated project. Do not rely on a generic pre-deployment
-command field for the migration unless its execution context is confirmed to
-have the Compose project, service DNS, and Coolify environment. Do not attach
-the public domain while `/ready` is unhealthy. `/health` is liveness only and
-does not check PostgreSQL or migration state.
+Compose file to an unrelated project. For regular Coolify redeploys, Compose
+runs the migration dependency before recreating `web`; the Uvicorn command
+itself never runs Alembic. Do not attach the public domain while `/ready` is
+unhealthy. `/health` is liveness only and does not check PostgreSQL or migration
+state.
 
 `seed_admin` checks for the configured username and only inserts it when
 missing. Running it again does not update an existing password. There is no
@@ -344,15 +343,15 @@ For each application update:
    it is backward-compatible and whether it drops data; take and verify an
    off-VPS backup before proceeding.
 2. Build the new image, stop `web` for a single-instance maintenance window,
-   and run the one-off `migrate` profile with the new image:
+   then run the one-shot migration service before starting the new `web`:
 
    ```bash
    docker compose build web migrate
    docker compose stop web
-   docker compose --profile maintenance run --rm migrate
+   docker compose up migrate
    docker compose up -d web
    docker compose ps
-   docker compose logs --tail=100 web
+   docker compose logs --tail=100 migrate web
    ```
 
 3. Confirm `/ready` returns `{"status":"ready"}` and test login, products,
