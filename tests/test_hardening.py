@@ -50,6 +50,17 @@ class TestProductionFailFast:
         with pytest.raises(ValidationError, match="APP_SECRET_KEY"):
             Settings(**_prod_settings(app_secret_key=""))
 
+    def test_placeholder_database_password_is_rejected(self) -> None:
+        with pytest.raises(ValidationError, match="DATABASE_URL"):
+            Settings(
+                **_prod_settings(
+                    database_url=(
+                        "postgresql+psycopg://u:"
+                        "replace-with-a-strong-database-password@localhost:5432/db"
+                    )
+                )
+            )
+
     def test_default_admin_password_is_rejected(self) -> None:
         with pytest.raises(ValidationError, match="ADMIN_PASSWORD"):
             Settings(**_prod_settings(admin_password="admin12345"))
@@ -192,6 +203,16 @@ class TestHealthEndpoints:
 
         assert response.status_code == 503
         assert response.json()["status"] == "unavailable"
+
+    def test_sslip_host_is_allowed(self, client: TestClient) -> None:
+        response = client.get(
+            "/health", headers={"host": "189-105-38-153.sslip.io"}
+        )
+        assert response.status_code == 200
+
+    def test_untrusted_host_is_rejected(self, client: TestClient) -> None:
+        response = client.get("/health", headers={"host": "untrusted.invalid"})
+        assert response.status_code == 400
 
     def test_health_stays_up_even_when_the_database_is_down(
         self, client: TestClient

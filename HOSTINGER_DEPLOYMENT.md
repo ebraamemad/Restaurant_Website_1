@@ -68,11 +68,11 @@ values to Git or put them in the image.
 |---|---:|---|
 | `POSTGRES_DB` | Yes | New database name, for example `restaurant`. PostgreSQL's container entrypoint creates it when its data volume is empty. |
 | `POSTGRES_USER` | Yes | New PostgreSQL role name. |
-| `POSTGRES_PASSWORD` | Yes | Strong, unique password. Use URL-safe characters (hexadecimal is suitable), because Compose embeds it into `DATABASE_URL`. |
+| `POSTGRES_PASSWORD` | Yes | Strong, unique password. Use URL-safe characters (hexadecimal is suitable), because Compose embeds it into `DATABASE_URL`. Placeholder values containing `replace-with` are rejected by the production app and migration service. |
 | `APP_SECRET_KEY` | Yes | At least 32 random bytes encoded as hex. Generate with `python -c "import secrets; print(secrets.token_hex(32))"` on a trusted machine. |
 | `ADMIN_USERNAME` | Yes | Initial administrator username passed to `seed_admin`. |
 | `ADMIN_PASSWORD` | Yes | Initial administrator password; production rejects the default and requires at least 8 characters. Use a longer generated password. |
-| `TRUSTED_HOSTS` | Yes | The exact public hostname(s), comma-separated, e.g. `shop.example.com,www.shop.example.com`. Do not include scheme, path, port, or `*`. Replace the examples with the actual domain; the domain was not provided for this setup. |
+| `TRUSTED_HOSTS` | Yes | Keep the existing public hostname(s), comma-separated, e.g. `shop.example.com,www.shop.example.com`. Compose appends `189-105-38-153.sslip.io`; do not include scheme, path, port, or `*`. Add other domains here without removing existing values. |
 | `FORWARDED_ALLOW_IPS` | Yes | Exact proxy source IP or narrow CIDR on the Docker network shared with `web`. Determine it on this VPS as described below; never guess and never use `*`. |
 | `APP_NAME` | No | Display name used by application settings; Compose default is `Restaurant`. |
 | `COOKIE_SAMESITE` | No | Cookie SameSite policy; default is `lax`. |
@@ -255,9 +255,10 @@ PY
 2. Point DNS to the VPS and wait for DNS propagation.
 3. Use Coolify's integrated reverse proxy/TLS handling and verify the
    certificate. Keep `COOKIE_SECURE=true`; admin cookies are secure-only.
-4. Configure `TRUSTED_HOSTS` to include each hostname used by customers and
-   administrators. `app/main.py` additionally permits `localhost` and
-   `127.0.0.1` for container-local checks.
+4. Configure `TRUSTED_HOSTS` in Coolify with all existing/customer hostnames;
+   Compose appends `189-105-38-153.sslip.io` without replacing that list.
+   `app/main.py` additionally permits `localhost` and `127.0.0.1` for
+   container-local checks. Do not set `*`.
 5. Set `FORWARDED_ALLOW_IPS` to the actual Coolify proxy source/network.
    Uvicorn's proxy middleware uses it to accept `X-Forwarded-For` and
    `X-Forwarded-Proto`; trusting the wrong source can break client-IP rate

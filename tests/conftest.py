@@ -113,6 +113,9 @@ os.environ["DATABASE_URL"] = _TEST_DATABASE_URL
 os.environ.setdefault("APP_ENV", "test")
 os.environ.setdefault("COOKIE_SECURE", "false")
 os.environ.setdefault("LOG_LEVEL", "WARNING")
+os.environ["TRUSTED_HOSTS"] = (
+    "testserver,localhost,127.0.0.1,189-105-38-153.sslip.io"
+)
 
 
 # ---------------------------------------------------------------------------

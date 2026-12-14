@@ -27,7 +27,8 @@ def test_compose_keeps_postgres_private_and_persistent() -> None:
     assert "DATABASE_URL:" in compose
     assert "RATE_LIMIT_MAX_REQUESTS:" in compose
     assert 'command: ["python", "-m", "alembic", "upgrade", "head"]' in compose
-    assert "TRUSTED_HOSTS: ${TRUSTED_HOSTS:?Set TRUSTED_HOSTS}" in compose
+    expected_hosts = "${TRUSTED_HOSTS:?Set TRUSTED_HOSTS},189-105-38-153.sslip.io"
+    assert f"TRUSTED_HOSTS: {expected_hosts}" in compose
     assert "FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:?Set FORWARDED_ALLOW_IPS}" in compose
     assert "migrate:\n        condition: service_completed_successfully" in compose
     assert 'command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]' in compose
@@ -79,3 +80,7 @@ def test_env_example_documents_compose_and_optional_push_settings() -> None:
         "RATE_LIMIT_MAX_REQUESTS=",
     ):
         assert variable in env_example
+    assert (
+        "TRUSTED_HOSTS=localhost,127.0.0.1,testserver,"
+        "189-105-38-153.sslip.io"
+    ) in env_example

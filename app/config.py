@@ -9,6 +9,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
 
 logger = logging.getLogger("app.config")
 
@@ -106,6 +107,12 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "APP_SECRET_KEY must be set to a strong random value in production. "
                     "Generate one with: python -c 'import secrets; print(secrets.token_hex(32))'"
+                )
+            database_password = make_url(self.database_url).password
+            if database_password and "replace-with" in database_password.casefold():
+                raise ValueError(
+                    "DATABASE_URL contains a placeholder password. Set a real "
+                    "PostgreSQL password in the deployment environment."
                 )
             if not self.admin_password or self.admin_password == "admin12345":
                 raise ValueError(

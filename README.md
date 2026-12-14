@@ -58,7 +58,8 @@ migration قبل أخذ نسخة احتياطية ومراجعة migration ال�
    - `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`.
    - `APP_SECRET_KEY`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`.
    - `TRUSTED_HOSTS` بقائمة أسماء النطاقات المسموحة مفصولة بفواصل، مثل
-     `orders.example.com,www.orders.example.com`.
+     `orders.example.com,www.orders.example.com`. يحتفظ Compose بالأسماء
+     الموجودة ويضيف `189-105-38-153.sslip.io` تلقائيًا.
    - `FORWARDED_ALLOW_IPS` بعنوان IP/CIDR فعلي للـproxy على الشبكة المشتركة مع
      التطبيق. لا تستخدم `*` أو تخمّن العنوان؛ طريقة التحقق موضحة في دليل النشر.
    - `APP_NAME` اختياري؛ و`VAPID_SUBJECT`, `VAPID_PRIVATE_KEY`,
