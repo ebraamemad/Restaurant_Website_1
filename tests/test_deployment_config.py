@@ -27,7 +27,10 @@ def test_compose_keeps_postgres_private_and_persistent() -> None:
     assert "DATABASE_URL:" in compose
     assert "RATE_LIMIT_MAX_REQUESTS:" in compose
     assert 'command: ["python", "-m", "alembic", "upgrade", "head"]' in compose
-    expected_hosts = "${TRUSTED_HOSTS:?Set TRUSTED_HOSTS},189-105-38-153.sslip.io"
+    expected_hosts = (
+        "${TRUSTED_HOSTS:?Set TRUSTED_HOSTS},189-105-38-153.sslip.io,"
+        "gu4geot7z4bljwqi8i98ptxd.189.105.38.153.sslip.io"
+    )
     assert f"TRUSTED_HOSTS: {expected_hosts}" in compose
     assert "FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:?Set FORWARDED_ALLOW_IPS}" in compose
     assert "migrate:\n        condition: service_completed_successfully" in compose

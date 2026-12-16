@@ -210,6 +210,15 @@ class TestHealthEndpoints:
         )
         assert response.status_code == 200
 
+    def test_production_subdomain_host_is_allowed(self, client: TestClient) -> None:
+        response = client.get(
+            "/health",
+            headers={
+                "host": "gu4geot7z4bljwqi8i98ptxd.189.105.38.153.sslip.io"
+            },
+        )
+        assert response.status_code == 200
+
     def test_untrusted_host_is_rejected(self, client: TestClient) -> None:
         response = client.get("/health", headers={"host": "untrusted.invalid"})
         assert response.status_code == 400
